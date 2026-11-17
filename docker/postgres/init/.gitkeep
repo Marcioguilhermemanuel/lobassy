@@ -1,0 +1,3 @@
+# Postgres init scripts placeholder
+# Add .sql files here to run at first container startup.
+# These run as the postgres superuser before the app connects.

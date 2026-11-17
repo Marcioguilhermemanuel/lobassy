@@ -1,0 +1,810 @@
+// ============================================================
+// Lobasy — Prisma Schema
+// Phase 02, 03.1, 03.2, 03.3, 04, 05, 06 & 07: Auth, Profiles, Classification, Verification, Services, Discovery, Service Requests, Scheduling & Notifications/Outbox
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============================================================
+// Enums
+// ============================================================
+
+enum UserRole {
+  PATIENT
+  PROFESSIONAL
+  ADMIN
+
+  @@map("user_roles")
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+
+  @@map("user_statuses")
+}
+
+enum VerificationStatus {
+  NOT_SUBMITTED
+  PENDING
+  APPROVED
+  REJECTED
+
+  @@map("verification_statuses")
+}
+
+enum VerificationDocumentType {
+  IDENTITY_CARD
+  PROFESSIONAL_LICENSE
+  TRAINING_CERTIFICATE
+  PASSPORT_PHOTO
+
+  @@map("verification_document_types")
+}
+
+enum VerificationSubmissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+
+  @@map("verification_submission_statuses")
+}
+
+enum VerificationDecisionType {
+  APPROVED
+  REJECTED
+
+  @@map("verification_decision_types")
+}
+
+enum VerificationRejectionReason {
+  DOCUMENT_ILLEGIBLE
+  DOCUMENT_MISSING
+  DOCUMENT_INVALID_OR_EXPIRED
+  CATEGORY_INCOMPATIBLE
+  CERTIFICATE_INCOMPATIBLE
+  INCONSISTENT_INFORMATION
+  INADEQUATE_PHOTO
+  OTHER
+
+  @@map("verification_rejection_reasons")
+}
+
+enum DayOfWeek {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+
+  @@map("days_of_week")
+}
+
+enum ServiceRequestStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+  EXPIRED
+  IN_PROGRESS
+  COMPLETED
+
+  @@map("service_request_statuses")
+}
+
+enum ServiceRequestEventType {
+  CREATED
+  ACCEPTED
+  REJECTED
+  CANCELLED
+  EXPIRED
+  STARTED
+  COMPLETED
+
+  @@map("service_request_event_types")
+}
+
+enum ServiceRequestActorType {
+  PATIENT
+  PROFESSIONAL
+  ADMIN
+  SYSTEM
+
+  @@map("service_request_actor_types")
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+
+  @@map("appointment_statuses")
+}
+
+enum CalendarBlockType {
+  MANUAL_BLOCK
+  UNAVAILABLE
+  VACATION
+  EXTERNAL_APPOINTMENT
+
+  @@map("calendar_block_types")
+}
+
+enum OutboxEventStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  DEAD
+
+  @@map("outbox_event_statuses")
+}
+
+enum OutboxAggregateType {
+  SERVICE_REQUEST
+  APPOINTMENT
+  VERIFICATION_SUBMISSION
+  PROFESSIONAL_PROFILE
+
+  @@map("outbox_aggregate_types")
+}
+
+enum OutboxEventType {
+  SERVICE_REQUEST_CREATED
+  SERVICE_REQUEST_ACCEPTED
+  SERVICE_REQUEST_REJECTED
+  SERVICE_REQUEST_CANCELLED
+  SERVICE_REQUEST_EXPIRED
+  APPOINTMENT_STARTED
+  APPOINTMENT_COMPLETED
+  PROFESSIONAL_VERIFICATION_APPROVED
+  PROFESSIONAL_VERIFICATION_REJECTED
+  PROFESSIONAL_ACCOUNT_DEACTIVATED
+  PROFESSIONAL_ACCOUNT_REACTIVATED
+  PROFESSIONAL_ACCOUNT_SUSPENDED
+  PROFESSIONAL_ACCOUNT_UNSUSPENDED
+
+  @@map("outbox_event_types")
+}
+
+enum NotificationChannel {
+  IN_APP
+
+  @@map("notification_channels")
+}
+
+enum NotificationCategory {
+  BOOKING_CRITICAL
+  ATTENDANCE_PROGRESS
+  EXPIRATION_NOTICES
+  VERIFICATION_DECISIONS
+  ACCOUNT_MODERATION
+
+  @@map("notification_categories")
+}
+
+// ============================================================
+// Account & Authentication Models
+// ============================================================
+
+/// Represents a system user (Patient, Professional or Admin)
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  name         String     @db.VarChar(255)
+  email        String     @unique @db.VarChar(255)
+  phone        String?    @unique @db.VarChar(30)
+  passwordHash String     @map("password_hash") @db.VarChar(255)
+  role         UserRole   @default(PATIENT)
+  status       UserStatus @default(ACTIVE)
+
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  refreshSessions               RefreshSession[]
+  passwordResetTokens           PasswordResetToken[]
+  patientProfile                PatientProfile?
+  professionalProfile           ProfessionalProfile?
+  uploadedVerificationDocuments VerificationDocument[]   @relation("UploadedVerificationDocuments")
+  submittedVerifications        VerificationSubmission[] @relation("SubmittedVerifications")
+  adminVerificationDecisions    VerificationDecision[]   @relation("AdminVerificationDecisions")
+  patientServiceRequests        ServiceRequest[]             @relation("PatientServiceRequests")
+  professionalServiceRequests   ServiceRequest[]             @relation("ProfessionalServiceRequests")
+  serviceRequestEvents          ServiceRequestEvent[]        @relation("ServiceRequestEventActors")
+  patientAppointments           Appointment[]                @relation("PatientAppointments")
+  professionalAppointments      Appointment[]                @relation("ProfessionalAppointments")
+  calendarBlocks                ProfessionalCalendarBlock[]  @relation("ProfessionalCalendarBlocks")
+  outboxEvents                  OutboxEvent[]                @relation("OutboxEventRecipients")
+  notifications                 Notification[]               @relation("NotificationRecipients")
+  notificationPreferences       NotificationPreference[]
+
+  @@index([role])
+  @@index([status])
+  @@map("users")
+}
+
+/// Represents an active or rotated refresh session for JWT rotation
+model RefreshSession {
+  id                  String    @id @default(uuid()) @db.Uuid
+  userId              String    @map("user_id") @db.Uuid
+  tokenHash           String    @unique @map("token_hash") @db.VarChar(64)
+  expiresAt           DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt           DateTime? @map("revoked_at") @db.Timestamptz(6)
+  replacedBySessionId String?   @map("replaced_by_session_id") @db.Uuid
+  ipAddress           String?   @map("ip_address") @db.VarChar(45)
+  userAgent           String?   @map("user_agent") @db.VarChar(500)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastUsedAt          DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(6)
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_sessions")
+}
+
+/// Single-use password recovery tokens
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.VarChar(64)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+// ============================================================
+// Phase 03.1: Profiles & Professional Classification Models
+// ============================================================
+
+/// 1:1 profile for users with role PATIENT
+model PatientProfile {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @map("user_id") @db.Uuid
+  municipality String?  @db.VarChar(120)
+  zone         String?  @db.VarChar(120)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  serviceRequests ServiceRequest[]
+  appointments    Appointment[]
+
+  @@unique([id, userId])
+  @@index([municipality, zone])
+  @@map("patient_profiles")
+}
+
+/// Administrative classification category for healthcare professionals
+model ProfessionalCategory {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique @db.VarChar(120)
+  slug        String   @unique @db.VarChar(140)
+  description String?  @db.VarChar(500)
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  specialties   ProfessionalSpecialty[]
+  professionals ProfessionalProfile[]
+  services      ProfessionalService[]
+
+  @@index([isActive])
+  @@map("professional_categories")
+}
+
+/// Administrative specialty belonging to a specific ProfessionalCategory
+model ProfessionalSpecialty {
+  id          String   @id @default(uuid()) @db.Uuid
+  categoryId  String   @map("category_id") @db.Uuid
+  name        String   @db.VarChar(120)
+  slug        String   @unique @db.VarChar(140)
+  description String?  @db.VarChar(500)
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  category      ProfessionalCategory  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  professionals ProfessionalProfile[]
+  services      ProfessionalService[]
+
+  @@unique([categoryId, name])
+  @@unique([id, categoryId])
+  @@index([categoryId])
+  @@index([isActive])
+  @@map("professional_specialties")
+}
+
+/// 1:1 profile for users with role PROFESSIONAL
+model ProfessionalProfile {
+  id                   String             @id @default(uuid()) @db.Uuid
+  userId               String             @unique @map("user_id") @db.Uuid
+  categoryId           String?            @map("category_id") @db.Uuid
+  specialtyId          String?            @map("specialty_id") @db.Uuid
+  municipality         String?            @db.VarChar(120)
+  zone                 String?            @db.VarChar(120)
+  yearsOfExperience    Int?               @map("years_of_experience")
+  publicPhotoUrl       String?            @map("public_photo_url") @db.VarChar(500)
+  publicContactEnabled Boolean            @default(false) @map("public_contact_enabled")
+  isActive             Boolean            @default(true) @map("is_active")
+  isAdminDeactivated   Boolean            @default(false) @map("is_admin_deactivated")
+  verificationStatus   VerificationStatus @default(NOT_SUBMITTED) @map("verification_status")
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  user                    User                           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category                ProfessionalCategory?          @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  specialty               ProfessionalSpecialty?         @relation(fields: [specialtyId, categoryId], references: [id, categoryId], onDelete: Restrict)
+  verificationDocuments   VerificationDocument[]
+  verificationSubmissions VerificationSubmission[]
+  verificationDecisions   VerificationDecision[]
+  services                ProfessionalService[]
+  serviceZones            ProfessionalServiceZone[]
+  availabilitySlots       ProfessionalAvailabilitySlot[]
+  serviceRequests         ServiceRequest[]
+  appointments            Appointment[]
+  calendarBlocks          ProfessionalCalendarBlock[]
+
+  @@unique([id, userId])
+  @@index([categoryId])
+  @@index([specialtyId])
+  @@index([verificationStatus, isActive])
+  @@index([verificationStatus, isActive, createdAt])
+  @@index([municipality, zone])
+  @@map("professional_profiles")
+}
+
+// ============================================================
+// Phase 03.2: Document Verification & Administrative Moderation
+// ============================================================
+
+/// Versioned private verification document uploaded by a professional
+model VerificationDocument {
+  id                    String                   @id @default(uuid()) @db.Uuid
+  professionalProfileId String                   @map("professional_profile_id") @db.Uuid
+  documentType          VerificationDocumentType @map("document_type")
+  version               Int
+  isCurrent             Boolean                  @default(true) @map("is_current")
+  storageKey            String                   @unique @map("storage_key") @db.VarChar(500)
+  originalFileName      String                   @map("original_file_name") @db.VarChar(255)
+  mimeType              String                   @map("mime_type") @db.VarChar(100)
+  sizeBytes             Int                      @map("size_bytes")
+  checksumSha256        String                   @map("checksum_sha256") @db.VarChar(64)
+  uploadedByUserId      String                   @map("uploaded_by_user_id") @db.Uuid
+  replacedAt            DateTime?                @map("replaced_at") @db.Timestamptz(6)
+  createdAt             DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relations
+  professionalProfile ProfessionalProfile              @relation(fields: [professionalProfileId], references: [id], onDelete: Cascade)
+  uploadedByUser      User                             @relation("UploadedVerificationDocuments", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  submissionItems     VerificationSubmissionDocument[]
+
+  @@unique([professionalProfileId, documentType, version])
+  @@index([professionalProfileId, documentType, isCurrent])
+  @@index([uploadedByUserId])
+  @@map("verification_documents")
+}
+
+/// A verification submission package tying the 4 required documents at a specific version
+model VerificationSubmission {
+  id                    String                       @id @default(uuid()) @db.Uuid
+  professionalProfileId String                       @map("professional_profile_id") @db.Uuid
+  submittedByUserId     String                       @map("submitted_by_user_id") @db.Uuid
+  attemptNumber         Int                          @map("attempt_number")
+  status                VerificationSubmissionStatus @default(PENDING)
+  submittedAt           DateTime                     @default(now()) @map("submitted_at") @db.Timestamptz(6)
+  reviewedAt            DateTime?                    @map("reviewed_at") @db.Timestamptz(6)
+  reviewDurationSeconds Int?                         @map("review_duration_seconds")
+  createdAt             DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  professionalProfile ProfessionalProfile              @relation(fields: [professionalProfileId], references: [id], onDelete: Cascade)
+  submittedByUser     User                             @relation("SubmittedVerifications", fields: [submittedByUserId], references: [id], onDelete: Restrict)
+  documents           VerificationSubmissionDocument[]
+  decision            VerificationDecision?
+
+  @@unique([professionalProfileId, attemptNumber])
+  @@index([status, submittedAt])
+  @@index([professionalProfileId, submittedAt])
+  @@map("verification_submissions")
+}
+
+/// Immutable link between a submission and the exact version of each document submitted
+model VerificationSubmissionDocument {
+  id              String                   @id @default(uuid()) @db.Uuid
+  submissionId    String                   @map("submission_id") @db.Uuid
+  documentId      String                   @map("document_id") @db.Uuid
+  documentType    VerificationDocumentType @map("document_type")
+  documentVersion Int                      @map("document_version")
+  createdAt       DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relations
+  submission VerificationSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  document   VerificationDocument   @relation(fields: [documentId], references: [id], onDelete: Restrict)
+
+  @@unique([submissionId, documentType])
+  @@unique([submissionId, documentId])
+  @@index([documentId])
+  @@map("verification_submission_documents")
+}
+
+/// Administrative moderation decision (Approval or Rejection with checklist and mandatory reason)
+model VerificationDecision {
+  id                       String                       @id @default(uuid()) @db.Uuid
+  submissionId             String                       @unique @map("submission_id") @db.Uuid
+  professionalProfileId    String                       @map("professional_profile_id") @db.Uuid
+  decidedByAdminId         String                       @map("decided_by_admin_id") @db.Uuid
+  decision                 VerificationDecisionType
+  rejectionReason          VerificationRejectionReason? @map("rejection_reason")
+  rejectionExplanation     String?                      @map("rejection_explanation") @db.VarChar(2000)
+  notes                    String?                      @db.VarChar(2000)
+  checklistBiValid         Boolean                      @map("checklist_bi_valid")
+  checklistLicenseValid    Boolean                      @map("checklist_license_valid")
+  checklistCertificateValid Boolean                     @map("checklist_certificate_valid")
+  checklistPhotoValid      Boolean                      @map("checklist_photo_valid")
+  checklistConsistent      Boolean                      @map("checklist_consistent")
+  decidedAt                DateTime                     @default(now()) @map("decided_at") @db.Timestamptz(6)
+
+  // Relations
+  submission          VerificationSubmission @relation(fields: [submissionId], references: [id], onDelete: Restrict)
+  professionalProfile ProfessionalProfile    @relation(fields: [professionalProfileId], references: [id], onDelete: Cascade)
+  decidedByAdmin      User                   @relation("AdminVerificationDecisions", fields: [decidedByAdminId], references: [id], onDelete: Restrict)
+
+  @@index([professionalProfileId, decidedAt])
+  @@index([decidedByAdminId])
+  @@map("verification_decisions")
+}
+
+// ============================================================
+// Phase 03.3: Professional Services, Service Zones & Weekly Availability
+// ============================================================
+
+/// Healthcare service offered by a professional, bound to their category & specialty
+model ProfessionalService {
+  id                    String   @id @default(uuid()) @db.Uuid
+  professionalProfileId String   @map("professional_profile_id") @db.Uuid
+  categoryId            String   @map("category_id") @db.Uuid
+  specialtyId           String   @map("specialty_id") @db.Uuid
+  name                  String   @db.VarChar(150)
+  normalizedName        String   @map("normalized_name") @db.VarChar(150)
+  description           String?  @db.VarChar(1000)
+  priceAmount           Int      @map("price_amount")
+  currency              String   @default("AOA") @db.VarChar(3)
+  durationMinutes       Int      @map("duration_minutes")
+  isActive              Boolean  @default(true) @map("is_active")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  professionalProfile ProfessionalProfile   @relation(fields: [professionalProfileId], references: [id], onDelete: Cascade)
+  category            ProfessionalCategory  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  specialty           ProfessionalSpecialty @relation(fields: [specialtyId, categoryId], references: [id, categoryId], onDelete: Restrict)
+  serviceRequests     ServiceRequest[]
+
+  @@unique([professionalProfileId, normalizedName])
+  @@index([professionalProfileId, isActive])
+  @@index([categoryId, specialtyId])
+  @@index([isActive, normalizedName])
+  @@map("professional_services")
+}
+
+/// Geographic coverage zone shared across a professional's services
+model ProfessionalServiceZone {
+  id                    String   @id @default(uuid()) @db.Uuid
+  professionalProfileId String   @map("professional_profile_id") @db.Uuid
+  municipality          String   @db.VarChar(120)
+  zone                  String   @db.VarChar(120)
+  normalizedKey         String   @map("normalized_key") @db.VarChar(250)
+  isActive              Boolean  @default(true) @map("is_active")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  professionalProfile ProfessionalProfile @relation(fields: [professionalProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([professionalProfileId, normalizedKey])
+  @@index([professionalProfileId, isActive])
+  @@index([municipality, zone])
+  @@index([isActive, municipality, zone])
+  @@map("professional_service_zones")
+}
+
+/// Recurring weekly availability interval in Africa/Luanda local time
+model ProfessionalAvailabilitySlot {
+  id                    String    @id @default(uuid()) @db.Uuid
+  professionalProfileId String    @map("professional_profile_id") @db.Uuid
+  dayOfWeek             DayOfWeek @map("day_of_week")
+  startTime             String    @map("start_time") @db.VarChar(5)
+  endTime               String    @map("end_time") @db.VarChar(5)
+  startMinuteOfDay      Int       @map("start_minute_of_day")
+  endMinuteOfDay        Int       @map("end_minute_of_day")
+  timezone              String    @default("Africa/Luanda") @db.VarChar(64)
+  isActive              Boolean   @default(true) @map("is_active")
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  professionalProfile ProfessionalProfile @relation(fields: [professionalProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([professionalProfileId, dayOfWeek, startMinuteOfDay, endMinuteOfDay])
+  @@index([professionalProfileId, dayOfWeek, isActive])
+  @@map("professional_availability_slots")
+}
+
+// ============================================================
+// Phase 05: Service Requests & Append-Only Domain Event History
+// ============================================================
+
+/// Transactional healthcare service request created by a patient for an eligible professional
+model ServiceRequest {
+  id                     String               @id @default(uuid()) @db.Uuid
+  patientProfileId       String               @map("patient_profile_id") @db.Uuid
+  patientUserId          String               @map("patient_user_id") @db.Uuid
+  professionalProfileId  String               @map("professional_profile_id") @db.Uuid
+  professionalUserId     String               @map("professional_user_id") @db.Uuid
+  serviceId              String               @map("service_id") @db.Uuid
+
+  // Immutable Service Snapshot at Creation Time
+  serviceName            String               @map("service_name") @db.VarChar(150)
+  serviceDescription     String?              @map("service_description") @db.VarChar(1000)
+  servicePriceAmount     Int                  @map("service_price_amount")
+  serviceCurrency        String               @default("AOA") @map("service_currency") @db.VarChar(3)
+  serviceDurationMinutes Int                  @map("service_duration_minutes")
+  categoryId             String               @map("category_id") @db.Uuid
+  specialtyId            String               @map("specialty_id") @db.Uuid
+
+  // Validated Coverage Location & Minimal Logistics (Privacy-by-Design)
+  municipality           String               @db.VarChar(120)
+  zone                   String               @db.VarChar(120)
+  normalizedZoneKey      String               @map("normalized_zone_key") @db.VarChar(250)
+  addressReference       String?              @map("address_reference") @db.VarChar(300)
+  preferredDate          DateTime?            @map("preferred_date") @db.Timestamptz(6)
+  patientNotes           String?              @map("patient_notes") @db.VarChar(500)
+
+  // State Machine & Concurrency Control
+  status                 ServiceRequestStatus @default(PENDING)
+  version                Int                  @default(1)
+  idempotencyKey         String?              @map("idempotency_key") @db.VarChar(100)
+
+  // Lifecycle Timestamps & Reasons
+  expiresAt              DateTime             @map("expires_at") @db.Timestamptz(6)
+  acceptedAt             DateTime?            @map("accepted_at") @db.Timestamptz(6)
+  rejectedAt             DateTime?            @map("rejected_at") @db.Timestamptz(6)
+  cancelledAt            DateTime?            @map("cancelled_at") @db.Timestamptz(6)
+  expiredAt              DateTime?            @map("expired_at") @db.Timestamptz(6)
+  startedAt              DateTime?            @map("started_at") @db.Timestamptz(6)
+  completedAt            DateTime?            @map("completed_at") @db.Timestamptz(6)
+  rejectionReason        String?              @map("rejection_reason") @db.VarChar(500)
+  cancellationReason     String?              @map("cancellation_reason") @db.VarChar(500)
+  cancelledByRole        UserRole?            @map("cancelled_by_role")
+
+  createdAt              DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  patientProfile         PatientProfile       @relation(fields: [patientProfileId], references: [id], onDelete: Restrict)
+  patientUser            User                 @relation("PatientServiceRequests", fields: [patientUserId], references: [id], onDelete: Restrict)
+  professionalProfile    ProfessionalProfile  @relation(fields: [professionalProfileId], references: [id], onDelete: Restrict)
+  professionalUser       User                 @relation("ProfessionalServiceRequests", fields: [professionalUserId], references: [id], onDelete: Restrict)
+  service                ProfessionalService  @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  events                 ServiceRequestEvent[]
+  appointment            Appointment?
+
+  @@unique([patientUserId, idempotencyKey])
+  @@unique([id, patientProfileId, patientUserId, professionalProfileId, professionalUserId])
+  @@index([patientProfileId, status, createdAt])
+  @@index([professionalProfileId, status, createdAt])
+  @@index([status, expiresAt])
+  @@index([createdAt])
+  @@map("service_requests")
+}
+
+/// Append-only domain event log recording every state transition of a ServiceRequest
+model ServiceRequestEvent {
+  id               String                  @id @default(uuid()) @db.Uuid
+  serviceRequestId String                  @map("service_request_id") @db.Uuid
+  previousStatus   ServiceRequestStatus?   @map("previous_status")
+  newStatus        ServiceRequestStatus    @map("new_status")
+  eventType        ServiceRequestEventType @map("event_type")
+  actorUserId      String?                 @map("actor_user_id") @db.Uuid
+  actorType        ServiceRequestActorType @map("actor_type")
+  reason           String?                 @db.VarChar(500)
+  metadata         Json?
+  createdAt        DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relations
+  serviceRequest   ServiceRequest          @relation(fields: [serviceRequestId], references: [id], onDelete: Restrict)
+  actorUser        User?                   @relation("ServiceRequestEventActors", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([serviceRequestId, createdAt])
+  @@index([actorUserId])
+  @@map("service_request_events")
+}
+
+// ============================================================
+// Phase 06: Appointments & Calendar Blocks (Real Schedule)
+// ============================================================
+
+/// Concrete reserved appointment derived 1:1 from an accepted ServiceRequest
+model Appointment {
+  id                    String            @id @default(uuid()) @db.Uuid
+  serviceRequestId      String            @unique @map("service_request_id") @db.Uuid
+  patientProfileId      String            @map("patient_profile_id") @db.Uuid
+  patientUserId         String            @map("patient_user_id") @db.Uuid
+  professionalProfileId String            @map("professional_profile_id") @db.Uuid
+  professionalUserId    String            @map("professional_user_id") @db.Uuid
+  startAt               DateTime          @map("start_at") @db.Timestamptz(6)
+  endAt                 DateTime          @map("end_at") @db.Timestamptz(6)
+  timezone              String            @default("Africa/Luanda") @db.VarChar(64)
+  status                AppointmentStatus @default(SCHEDULED)
+  startedAt             DateTime?         @map("started_at") @db.Timestamptz(6)
+  completedAt           DateTime?         @map("completed_at") @db.Timestamptz(6)
+  cancelledAt           DateTime?         @map("cancelled_at") @db.Timestamptz(6)
+  cancellationReason    String?           @map("cancellation_reason") @db.VarChar(500)
+  cancelledByRole       UserRole?         @map("cancelled_by_role")
+  createdAt             DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations (Composite FK guarantees Appointment actors match the parent ServiceRequest)
+  serviceRequest      ServiceRequest      @relation(fields: [serviceRequestId, patientProfileId, patientUserId, professionalProfileId, professionalUserId], references: [id, patientProfileId, patientUserId, professionalProfileId, professionalUserId], onDelete: Restrict)
+  patientProfile      PatientProfile      @relation(fields: [patientProfileId, patientUserId], references: [id, userId], onDelete: Restrict)
+  patientUser         User                @relation("PatientAppointments", fields: [patientUserId], references: [id], onDelete: Restrict)
+  professionalProfile ProfessionalProfile @relation(fields: [professionalProfileId, professionalUserId], references: [id, userId], onDelete: Restrict)
+  professionalUser    User                @relation("ProfessionalAppointments", fields: [professionalUserId], references: [id], onDelete: Restrict)
+
+  @@unique([serviceRequestId, patientProfileId, patientUserId, professionalProfileId, professionalUserId])
+  @@index([professionalProfileId, status, startAt])
+  @@index([professionalUserId, status, startAt])
+  @@index([patientProfileId, status, startAt])
+  @@index([patientUserId, status, startAt])
+  @@map("appointments")
+}
+
+/// Specific unavailability / calendar block independent of recurring weekly availability
+model ProfessionalCalendarBlock {
+  id                    String            @id @default(uuid()) @db.Uuid
+  professionalProfileId String            @map("professional_profile_id") @db.Uuid
+  professionalUserId    String            @map("professional_user_id") @db.Uuid
+  startAt               DateTime          @map("start_at") @db.Timestamptz(6)
+  endAt                 DateTime          @map("end_at") @db.Timestamptz(6)
+  timezone              String            @default("Africa/Luanda") @db.VarChar(64)
+  type                  CalendarBlockType @default(MANUAL_BLOCK)
+  reason                String?           @db.VarChar(500)
+  isActive              Boolean           @default(true) @map("is_active")
+  cancelledAt           DateTime?         @map("cancelled_at") @db.Timestamptz(6)
+  createdAt             DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations (Composite FK ensures professionalProfileId and professionalUserId belong together)
+  professionalProfile ProfessionalProfile @relation(fields: [professionalProfileId, professionalUserId], references: [id, userId], onDelete: Restrict)
+  professionalUser    User                @relation("ProfessionalCalendarBlocks", fields: [professionalUserId], references: [id], onDelete: Restrict)
+
+  @@index([professionalProfileId, isActive, startAt])
+  @@index([professionalUserId, isActive, startAt])
+  @@map("professional_calendar_blocks")
+}
+
+// ============================================================
+// Phase 07: Transactional Outbox, Notifications & Preferences
+// ============================================================
+
+/// Reliable transactional outbox event created atomically with business state changes
+model OutboxEvent {
+  id              String              @id @default(uuid()) @db.Uuid
+  eventType       OutboxEventType     @map("event_type")
+  aggregateType   OutboxAggregateType @map("aggregate_type")
+  aggregateId     String              @map("aggregate_id") @db.Uuid
+  recipientUserId String              @map("recipient_user_id") @db.Uuid
+  category        NotificationCategory
+  channel         NotificationChannel @default(IN_APP)
+  schemaVersion   Int                 @default(1) @map("schema_version")
+  payload         Json
+  idempotencyKey  String              @unique @map("idempotency_key") @db.VarChar(220)
+  status          OutboxEventStatus   @default(PENDING)
+  attempts        Int                 @default(0)
+  maxAttempts     Int                 @default(5) @map("max_attempts")
+  availableAt     DateTime            @default(now()) @map("available_at") @db.Timestamptz(6)
+  lockedAt        DateTime?           @map("locked_at") @db.Timestamptz(6)
+  lockedBy        String?             @map("locked_by") @db.VarChar(120)
+  leaseExpiresAt  DateTime?           @map("lease_expires_at") @db.Timestamptz(6)
+  processedAt     DateTime?           @map("processed_at") @db.Timestamptz(6)
+  deadAt          DateTime?           @map("dead_at") @db.Timestamptz(6)
+  lastErrorCode   String?             @map("last_error_code") @db.VarChar(100)
+  lastError       String?             @map("last_error") @db.VarChar(1000)
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  recipientUser User           @relation("OutboxEventRecipients", fields: [recipientUserId], references: [id], onDelete: Restrict)
+  notifications Notification[]
+
+  @@index([status, availableAt, createdAt])
+  @@index([status, leaseExpiresAt])
+  @@index([aggregateType, aggregateId])
+  @@index([recipientUserId, createdAt])
+  @@map("outbox_events")
+}
+
+/// Persistent internal notification delivered to a user from an OutboxEvent
+model Notification {
+  id              String               @id @default(uuid()) @db.Uuid
+  recipientUserId String               @map("recipient_user_id") @db.Uuid
+  sourceEventId   String               @map("source_event_id") @db.Uuid
+  category        NotificationCategory
+  type            OutboxEventType
+  channel         NotificationChannel  @default(IN_APP)
+  title           String               @db.VarChar(160)
+  body            String               @db.VarChar(500)
+  data            Json?
+  readAt          DateTime?            @map("read_at") @db.Timestamptz(6)
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relations
+  recipientUser User        @relation("NotificationRecipients", fields: [recipientUserId], references: [id], onDelete: Restrict)
+  sourceEvent   OutboxEvent @relation(fields: [sourceEventId], references: [id], onDelete: Restrict)
+
+  @@unique([sourceEventId, recipientUserId, channel])
+  @@index([recipientUserId, createdAt, id])
+  @@index([recipientUserId, type, createdAt])
+  @@map("notifications")
+}
+
+/// Per-user notification preference by category
+model NotificationPreference {
+  id        String               @id @default(uuid()) @db.Uuid
+  userId    String               @map("user_id") @db.Uuid
+  category  NotificationCategory
+  enabled   Boolean              @default(true)
+  createdAt DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, category])
+  @@map("notification_preferences")
+}
+
+// ============================================================
+// Audit Model
+// ============================================================
+
+/// Internal audit log for platform-level and security events.
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  eventType  String   @map("event_type") @db.VarChar(100)
+  entityType String?  @map("entity_type") @db.VarChar(100)
+  entityId   String?  @map("entity_id") @db.VarChar(255)
+  actorId    String?  @map("actor_id") @db.Uuid
+  actorType  String?  @map("actor_type") @db.VarChar(50)
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  requestId  String?  @map("request_id") @db.VarChar(255)
+  metadata   Json?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([entityType, entityId])
+  @@index([actorId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}

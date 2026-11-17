@@ -1,0 +1,83 @@
+# =============================================================================
+# Lobasy Backend — Production Topology Blueprint
+# =============================================================================
+# Defines three strictly separated operational roles:
+#   1. migrator — runs `prisma migrate deploy` once per release before rollout
+#   2. api      — runs `node dist/server.js` (embedded worker forced disabled)
+#   3. worker   — runs `node dist/worker.js` continuously (independent lifecycle)
+#
+# Both `api` and `worker` use the exact same minimal `runner` image target.
+# Required production secrets must be supplied via runtime environment/secrets:
+#   DATABASE_URL, DIRECT_URL, JWT_SECRET, PRIVATE_STORAGE_SIGNING_SECRET, CORS_ORIGINS
+# =============================================================================
+
+name: lobasy-prod
+
+services:
+  migrator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: migrator
+    restart: "no"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      DIRECT_URL: ${DIRECT_URL:?DIRECT_URL is required}
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner
+    command: ["node", "dist/server.js"]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-3000}
+      HOST: ${HOST:-0.0.0.0}
+      API_PREFIX: ${API_PREFIX:-/api/v1}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      DIRECT_URL: ${DIRECT_URL:-}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      PRIVATE_STORAGE_SIGNING_SECRET: ${PRIVATE_STORAGE_SIGNING_SECRET:?PRIVATE_STORAGE_SIGNING_SECRET is required}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+      OUTBOX_EMBEDDED_WORKER_ENABLED: "false"
+    ports:
+      - "${PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:${PORT:-3000}/health/ready || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner
+    command: ["node", "dist/worker.js"]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      DIRECT_URL: ${DIRECT_URL:-}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      PRIVATE_STORAGE_SIGNING_SECRET: ${PRIVATE_STORAGE_SIGNING_SECRET:?PRIVATE_STORAGE_SIGNING_SECRET is required}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OUTBOX_EMBEDDED_WORKER_ENABLED: "false"
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-5000}
+      OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-10}
+      OUTBOX_LEASE_MS: ${OUTBOX_LEASE_MS:-60000}
+      OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-5}

@@ -1,0 +1,150 @@
+name: lobasy
+
+services:
+  # -------------------------------------------------------
+  # PostgreSQL — Local development database
+  # -------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: lobasy_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lobasy
+      POSTGRES_PASSWORD: lobasy_dev_password
+      POSTGRES_DB: lobasy_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # Initialization scripts (if needed in the future)
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lobasy -d lobasy_dev"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - lobasy_net
+
+  # -------------------------------------------------------
+  # Lobasy Backend — Development mode with live reload
+  # -------------------------------------------------------
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: deps   # Use deps stage in dev to have access to source
+    container_name: lobasy_backend
+    restart: unless-stopped
+    # In development, override the CMD to run tsx watch
+    command: ["node_modules/.bin/tsx", "watch", "src/server.ts"]
+    environment:
+      NODE_ENV: development
+      PORT: "3000"
+      HOST: "0.0.0.0"
+      API_PREFIX: /api/v1
+
+      # ---------------------------------------------------------
+      # Database
+      # DATABASE_URL uses the local postgres service (via Pooler
+      # semantics is not needed for local dev — direct connection).
+      # DIRECT_URL is required by Prisma 6 when directUrl is set
+      # in schema.prisma; for local dev both point to the same DB.
+      # ---------------------------------------------------------
+      DATABASE_URL: postgresql://lobasy:lobasy_dev_password@postgres:5432/lobasy_dev?schema=public
+      DIRECT_URL: postgresql://lobasy:lobasy_dev_password@postgres:5432/lobasy_dev?schema=public
+
+      # ---------------------------------------------------------
+      # Security
+      # WARNING: This JWT_SECRET is for LOCAL DEVELOPMENT only.
+      # Production MUST override this with a securely generated
+      # random string of at least 32 characters (e.g. via Docker
+      # secrets or a secrets manager — never committed to source).
+      # ---------------------------------------------------------
+      JWT_SECRET: "lobasy-local-dev-jwt-secret-replace-in-production!"
+      JWT_ACCESS_EXPIRES_IN: "15m"
+      REFRESH_TOKEN_EXPIRES_IN_DAYS: "7"
+      PASSWORD_RESET_TOKEN_EXPIRES_IN_MINUTES: "30"
+
+      # ---------------------------------------------------------
+      # Argon2id parameters (development uses lower cost for speed)
+      # Production should use: ARGON2_MEMORY_COST=65536 (64 MiB),
+      # ARGON2_TIME_COST=3, ARGON2_PARALLELISM=1
+      # ---------------------------------------------------------
+      ARGON2_MEMORY_COST: "65536"
+      ARGON2_TIME_COST: "3"
+      ARGON2_PARALLELISM: "1"
+
+      # ---------------------------------------------------------
+      # Application settings
+      # ---------------------------------------------------------
+      CORS_ORIGINS: "http://localhost:3000,http://localhost:5173"
+      LOG_LEVEL: debug
+      RATE_LIMIT_MAX: "1000"
+      RATE_LIMIT_WINDOW: "60000"
+      SWAGGER_ENABLED: "true"
+
+      # ---------------------------------------------------------
+      # Password recovery delivery
+      # 'memory' stores recovery tokens in memory and logs them.
+      # 'console' prints to stdout. 'smtp' requires SMTP config.
+      # ---------------------------------------------------------
+      RECOVERY_DELIVERY_PROVIDER: memory
+      OUTBOX_EMBEDDED_WORKER_ENABLED: "false"
+
+    ports:
+      - "3000:3000"
+    volumes:
+      # Mount source for live reload — only for development
+      - ./src:/app/src:ro
+      - ./prisma:/app/prisma:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/health/live || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    networks:
+      - lobasy_net
+
+  # -------------------------------------------------------
+  # Lobasy Outbox Worker — Asynchronous Notification Delivery
+  # -------------------------------------------------------
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: deps
+    container_name: lobasy_worker
+    restart: unless-stopped
+    command: ["node_modules/.bin/tsx", "src/worker.ts"]
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://lobasy:lobasy_dev_password@postgres:5432/lobasy_dev?schema=public
+      DIRECT_URL: postgresql://lobasy:lobasy_dev_password@postgres:5432/lobasy_dev?schema=public
+      LOG_LEVEL: info
+      OUTBOX_EMBEDDED_WORKER_ENABLED: "false"
+      OUTBOX_POLL_INTERVAL_MS: "5000"
+      OUTBOX_BATCH_SIZE: "10"
+      OUTBOX_LEASE_MS: "60000"
+      OUTBOX_MAX_ATTEMPTS: "5"
+    volumes:
+      - ./src:/app/src:ro
+      - ./prisma:/app/prisma:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - lobasy_net
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  lobasy_net:
+    driver: bridge

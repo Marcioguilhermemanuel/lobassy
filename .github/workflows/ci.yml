@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master, develop]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Lint, Typecheck, Test & Build
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: lobasy
+          POSTGRES_PASSWORD: lobasy_test_password
+          POSTGRES_DB: lobasy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://lobasy:lobasy_test_password@localhost:5432/lobasy_test?schema=public
+      DIRECT_URL: postgresql://lobasy:lobasy_test_password@localhost:5432/lobasy_test?schema=public
+      JWT_SECRET: ci-secret-key-must-be-at-least-32-chars-long!
+      LOG_LEVEL: silent
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        run: pnpm db:generate
+
+      - name: Validate Prisma migrations deploy (clean apply + idempotent re-run)
+        run: |
+          pnpm db:migrate:prod
+          pnpm db:migrate:prod
+
+      - name: Check code formatting
+        run: pnpm format:check
+
+      - name: Lint codebase
+        run: pnpm lint
+
+      - name: TypeScript typecheck
+        run: pnpm typecheck
+
+      - name: Run unit tests
+        run: pnpm test
+
+      - name: Run local integration tests
+        # Runs all integration tests except remote NeonDB tests (which require live Neon credentials)
+        run: pnpm vitest run tests/integration --exclude "tests/integration/auth-neon.test.ts"
+
+      - name: Build production bundle
+        run: pnpm build
+
+      - name: Verify production artifacts and worker CLI metrics smoke check
+        run: |
+          test -f dist/server.js
+          test -f dist/worker.js
+          test -f dist/bootstrap-admin.js
+          node dist/worker.js --metrics
