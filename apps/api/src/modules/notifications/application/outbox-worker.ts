@@ -1,27 +1,26 @@
 import { env } from '../../../config/env.js';
+import {
+  ServiceRequestExpirationScheduler,
+  type ServiceRequestExpirationMetrics,
+} from '../../service-requests/application/service-request-expiration.scheduler.js';
 import type { OutboxMetricsView } from '../domain/notification.types.js';
 import { outboxRepository, type OutboxRepository } from '../infrastructure/outbox.repository.js';
 import {
   defaultOutboxLogger,
   OutboxProcessor,
+  sanitizeOutboxErrorMessage,
   type OutboxLogger,
   type ProcessBatchSummary,
 } from './outbox-processor.js';
 
-export function sanitizeOutboxErrorMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  return raw
-    .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, '[redacted-database-url]')
-    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]')
-    .replace(/([a-zA-Z0-9._-]+_?(?:secret|password|token|key))=([^\s&'"]+)/gi, '$1=[redacted]')
-    .slice(0, 400);
-}
+export { sanitizeOutboxErrorMessage };
 
 export interface OutboxWorkerRunnerOptions {
   processor?: OutboxProcessor | undefined;
   outbox?: OutboxRepository | undefined;
   pollIntervalMs?: number | undefined;
   logger?: OutboxLogger | undefined;
+  expirationScheduler?: ServiceRequestExpirationScheduler | null | undefined;
 }
 
 /**
@@ -39,6 +38,7 @@ export class OutboxWorkerRunner {
   private readonly outbox: OutboxRepository;
   private readonly pollIntervalMs: number;
   private readonly logger: OutboxLogger;
+  private readonly expirationScheduler: ServiceRequestExpirationScheduler | null;
 
   private running = false;
   private stopRequested = false;
@@ -50,6 +50,16 @@ export class OutboxWorkerRunner {
     this.outbox = options.outbox ?? outboxRepository;
     this.pollIntervalMs = options.pollIntervalMs ?? env.OUTBOX_POLL_INTERVAL_MS;
     this.logger = options.logger ?? defaultOutboxLogger;
+    if (options.expirationScheduler !== undefined) {
+      this.expirationScheduler = options.expirationScheduler;
+    } else if (!options.processor && !options.outbox) {
+      this.expirationScheduler = new ServiceRequestExpirationScheduler({
+        workerId: this.processor.getWorkerId(),
+        logger: this.logger,
+      });
+    } else {
+      this.expirationScheduler = null;
+    }
   }
 
   isRunning(): boolean {
@@ -60,11 +70,28 @@ export class OutboxWorkerRunner {
     return this.processor.getWorkerId();
   }
 
+  getExpirationMetrics(): ServiceRequestExpirationMetrics | null {
+    return this.expirationScheduler ? this.expirationScheduler.getMetrics() : null;
+  }
+
+  async countOverduePendingRequests(): Promise<number | null> {
+    if (!this.expirationScheduler) {
+      return null;
+    }
+    return this.expirationScheduler.countOverduePending();
+  }
+
   async runOnce(): Promise<ProcessBatchSummary> {
+    if (this.expirationScheduler) {
+      await this.expirationScheduler.runCycle({ force: true, throwOnError: true });
+    }
     return this.processor.processBatch();
   }
 
   async drainAvailableBatches(maxCycles = 20): Promise<number> {
+    if (this.expirationScheduler) {
+      await this.expirationScheduler.runCycle({ force: true, throwOnError: true });
+    }
     let totalProcessed = 0;
     for (let cycle = 0; cycle < maxCycles; cycle += 1) {
       const summary = await this.processor.processBatch();
@@ -88,10 +115,15 @@ export class OutboxWorkerRunner {
     this.running = true;
     this.stopRequested = false;
 
+    const expMetrics = this.expirationScheduler?.getMetrics() ?? null;
     this.logger.info(
       {
         workerId: this.processor.getWorkerId(),
         pollIntervalMs: this.pollIntervalMs,
+        expirationEnabled: expMetrics?.enabled ?? false,
+        expirationIntervalMs: expMetrics?.intervalMs ?? null,
+        expirationBatchSize: expMetrics?.batchSize ?? null,
+        expirationMaxPerCycle: expMetrics?.maxPerCycle ?? null,
       },
       'Outbox worker loop started',
     );
@@ -164,6 +196,18 @@ export class OutboxWorkerRunner {
 
   private async runLoop(): Promise<void> {
     while (!this.isStopRequested()) {
+      let expiredCount = 0;
+      if (this.expirationScheduler && !this.isStopRequested()) {
+        const expSummary = await this.expirationScheduler.runCycle({
+          shouldContinue: () => !this.isStopRequested(),
+        });
+        expiredCount = expSummary.expiredCount;
+      }
+
+      if (this.isStopRequested()) {
+        break;
+      }
+
       let acquiredCount = 0;
       try {
         const summary = await this.processor.processBatch();
@@ -182,9 +226,13 @@ export class OutboxWorkerRunner {
         break;
       }
 
-      // Immediately drain backlog if a full cycle had work, otherwise wait pollIntervalMs
-      if (acquiredCount === 0) {
-        await this.sleepWithCancel(this.pollIntervalMs);
+      // Immediately drain backlog if Outbox had work or expirations enqueued new events
+      if (acquiredCount === 0 && expiredCount === 0) {
+        const msUntilExpiration = this.expirationScheduler
+          ? this.expirationScheduler.getMsUntilNextRun()
+          : Number.POSITIVE_INFINITY;
+        const sleepMs = Math.max(50, Math.min(this.pollIntervalMs, msUntilExpiration));
+        await this.sleepWithCancel(sleepMs);
       }
     }
   }

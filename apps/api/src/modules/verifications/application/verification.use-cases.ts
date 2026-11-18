@@ -1,8 +1,11 @@
+import crypto from 'node:crypto';
 import {
+  generatePrivateStorageKey,
+  isStorageProviderError,
   privateDocumentStorage,
+  sanitizeStorageErrorMessage,
   signedDocumentAccessService,
   validateAndInspectDocumentFile,
-  generatePrivateStorageKey,
   type DocumentAccessMode,
   type IPrivateDocumentStorageProvider,
 } from '../../../infrastructure/storage/index.js';
@@ -11,6 +14,7 @@ import {
   ForbiddenError,
   InternalServerError,
   NotFoundError,
+  ServiceUnavailableError,
   ValidationError,
 } from '../../../shared/errors/index.js';
 import { auditService } from '../../audit/audit.service.js';
@@ -94,6 +98,45 @@ export interface RejectVerificationInput {
   requestId?: string | null | undefined;
 }
 
+function emitStorageStructuredLog(
+  level: 'warn' | 'error',
+  payload: Record<string, unknown>,
+  msg: string,
+): void {
+  process.stderr.write(
+    JSON.stringify({
+      level,
+      time: Date.now(),
+      name: 'verification-storage',
+      msg,
+      ...payload,
+    }) + '\n',
+  );
+}
+
+function mapStorageOperationError(
+  err: unknown,
+  unavailableMessage: string,
+  context: Record<string, unknown>,
+): Error {
+  const errorReason = isStorageProviderError(err) ? err.reason : 'UNAVAILABLE';
+  emitStorageStructuredLog(
+    'error',
+    {
+      ...context,
+      errorReason,
+      errorMessage: sanitizeStorageErrorMessage(err),
+    },
+    unavailableMessage,
+  );
+
+  if (errorReason === 'CONFIGURATION') {
+    return new InternalServerError('Private document storage configuration error');
+  }
+
+  return new ServiceUnavailableError(unavailableMessage, 'STORAGE_UNAVAILABLE');
+}
+
 export class VerificationUseCases {
   private readonly storage: IPrivateDocumentStorageProvider;
 
@@ -153,8 +196,18 @@ export class VerificationUseCases {
         mimeType: validatedFile.mimeType,
         checksumSha256: validatedFile.checksumSha256,
       });
-    } catch {
-      throw new InternalServerError('Failed to store verification document in private storage');
+    } catch (storageErr: unknown) {
+      throw mapStorageOperationError(
+        storageErr,
+        'Failed to store verification document in private storage',
+        {
+          eventType: 'STORAGE_UPLOAD_FAILED',
+          professionalProfileId: profile.id,
+          documentType: input.documentType,
+          version: nextVersion,
+          requestId: input.requestId ?? null,
+        },
+      );
     }
 
     // 4. Persist versioned metadata in PostgreSQL; compensate by deleting the new storage object if DB fails
@@ -181,8 +234,22 @@ export class VerificationUseCases {
       // Previous versions remain completely untouched.
       try {
         await this.storage.deleteObject(storageKey);
-      } catch {
-        // Ignore cleanup failure so original DB error is surfaced accurately
+      } catch (cleanupErr: unknown) {
+        // Never swallow compensation failures silently — emit structured, sanitized log
+        // for future orphan reconciliation without masking the original DB error.
+        emitStorageStructuredLog(
+          'error',
+          {
+            eventType: 'STORAGE_ORPHAN_COMPENSATION_FAILED',
+            professionalProfileId: profile.id,
+            documentType: input.documentType,
+            version: nextVersion,
+            requestId: input.requestId ?? null,
+            errorReason: isStorageProviderError(cleanupErr) ? cleanupErr.reason : 'UNAVAILABLE',
+            errorMessage: sanitizeStorageErrorMessage(cleanupErr),
+          },
+          'Compensatory storage object deletion failed after database transaction error',
+        );
       }
       throw dbErr;
     }
@@ -327,7 +394,22 @@ export class VerificationUseCases {
       if (!doc) {
         throw new ValidationError(`Missing required document: ${reqType}`);
       }
-      const existsInStorage = await this.storage.exists(doc.storageKey);
+      let existsInStorage: boolean;
+      try {
+        existsInStorage = await this.storage.exists(doc.storageKey);
+      } catch (storageErr: unknown) {
+        throw mapStorageOperationError(
+          storageErr,
+          'Private document storage is temporarily unavailable; please retry verification submission',
+          {
+            eventType: 'STORAGE_EXISTS_CHECK_FAILED',
+            professionalProfileId: profile.id,
+            documentType: reqType,
+            documentId: doc.id,
+            requestId: input.requestId ?? null,
+          },
+        );
+      }
       if (!existsInStorage) {
         throw new ValidationError(
           `Document ${reqType} file is missing from storage; please re-upload it before submitting`,
@@ -491,9 +573,65 @@ export class VerificationUseCases {
       throw new NotFoundError('Verification document not found');
     }
 
-    const stored = await this.storage.getObject(doc.storageKey);
+    let stored: Awaited<ReturnType<IPrivateDocumentStorageProvider['getObject']>>;
+    try {
+      stored = await this.storage.getObject(doc.storageKey);
+    } catch (storageErr: unknown) {
+      throw mapStorageOperationError(
+        storageErr,
+        'Private document storage is temporarily unavailable; unable to retrieve document',
+        {
+          eventType: 'STORAGE_DOWNLOAD_FAILED',
+          documentId: doc.id,
+          professionalProfileId: doc.professionalProfileId,
+          documentType: doc.documentType,
+          version: doc.version,
+          requestId: input.requestId ?? null,
+        },
+      );
+    }
+
     if (!stored) {
       throw new NotFoundError('Verification document binary content not found in private storage');
+    }
+
+    // Verify cryptographic SHA-256 integrity over the actual retrieved bytes
+    // rather than trusting bucket metadata alone.
+    const actualChecksumSha256 = crypto.createHash('sha256').update(stored.content).digest('hex');
+    if (actualChecksumSha256 !== doc.checksumSha256) {
+      emitStorageStructuredLog(
+        'error',
+        {
+          eventType: 'STORAGE_INTEGRITY_MISMATCH',
+          documentId: doc.id,
+          professionalProfileId: doc.professionalProfileId,
+          documentType: doc.documentType,
+          version: doc.version,
+          expectedChecksumSha256: doc.checksumSha256,
+          actualChecksumSha256,
+          requestId: input.requestId ?? null,
+        },
+        'Verification document SHA-256 checksum mismatch — refusing to serve corrupted file',
+      );
+
+      await auditService.record({
+        eventType: 'VERIFICATION_DOCUMENT_INTEGRITY_FAILED',
+        entityType: 'VerificationDocument',
+        entityId: doc.id,
+        actorId: input.adminUserId,
+        actorType: 'ADMIN',
+        ipAddress: input.ipAddress,
+        requestId: input.requestId,
+        metadata: {
+          professionalProfileId: doc.professionalProfileId,
+          documentType: doc.documentType,
+          version: doc.version,
+          expectedChecksumSha256: doc.checksumSha256,
+          actualChecksumSha256,
+        },
+      });
+
+      throw new InternalServerError('Verification document integrity check failed');
     }
 
     // Audit actual document view/download access

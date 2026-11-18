@@ -9,6 +9,15 @@ import {
 } from '../domain/notification.types.js';
 import { outboxRepository, type OutboxRepository } from '../infrastructure/outbox.repository.js';
 
+export function sanitizeOutboxErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw
+    .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, '[redacted-database-url]')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]')
+    .replace(/([a-zA-Z0-9._-]+_?(?:secret|password|token|key))=([^\s&'"]+)/gi, '$1=[redacted]')
+    .slice(0, 400);
+}
+
 export interface OutboxLogger {
   info: (obj: Record<string, unknown>, msg: string) => void;
   warn: (obj: Record<string, unknown>, msg: string) => void;

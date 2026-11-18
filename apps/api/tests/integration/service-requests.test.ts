@@ -50,6 +50,11 @@ import {
 } from '../../src/modules/scheduling/domain/scheduling.types.js';
 import { schedulingRepository } from '../../src/modules/scheduling/infrastructure/scheduling.repository.js';
 import { auditService } from '../../src/modules/audit/audit.service.js';
+import type { OutboxProcessor } from '../../src/modules/notifications/application/outbox-processor.js';
+import { OutboxWorkerRunner } from '../../src/modules/notifications/application/outbox-worker.js';
+import { buildServiceRequestOutboxKey } from '../../src/modules/notifications/domain/notification.types.js';
+import type { OutboxRepository } from '../../src/modules/notifications/infrastructure/outbox.repository.js';
+import { ServiceRequestExpirationScheduler } from '../../src/modules/service-requests/application/service-request-expiration.scheduler.js';
 import { ConflictError, ForbiddenError, NotFoundError } from '../../src/shared/errors/index.js';
 
 function futureMondayUtcIso(hourUtc = 9): string {
@@ -75,6 +80,14 @@ class InMemoryPhase05Store {
   serviceRequests: ServiceRequest[] = [];
   appointments: Appointment[] = [];
   serviceRequestEvents: ServiceRequestEvent[] = [];
+  outboxEvents: {
+    id: string;
+    idempotencyKey: string;
+    eventType: string;
+    aggregateId: string;
+    recipientUserId: string;
+    category: string;
+  }[] = [];
 
   reset() {
     this.users = [];
@@ -90,6 +103,7 @@ class InMemoryPhase05Store {
     this.serviceRequests = [];
     this.appointments = [];
     this.serviceRequestEvents = [];
+    this.outboxEvents = [];
   }
 }
 
@@ -845,41 +859,101 @@ function setupRepositorySpies() {
 
   vi.spyOn(serviceRequestRepository, 'expireOverdueRequestsAtomic').mockImplementation((params) => {
     const now = params?.now ?? new Date();
-    let count = 0;
+    const batchSize = params?.requestId ? 1 : (params?.batchSize ?? 25);
+    const maxRequests = params?.requestId ? 1 : (params?.maxRequests ?? 100);
+    let remaining = maxRequests;
+    let totalCount = 0;
 
-    for (const req of store.serviceRequests) {
-      if (req.status !== 'PENDING') continue;
-      if (req.expiresAt.getTime() > now.getTime()) continue;
-      if (params?.requestId && req.id !== params.requestId) continue;
-      if (params?.patientProfileId && req.patientProfileId !== params.patientProfileId) continue;
-      if (
-        params?.professionalProfileId &&
-        req.professionalProfileId !== params.professionalProfileId
-      )
-        continue;
+    while (remaining > 0) {
+      if (params?.shouldContinue && !params.shouldContinue()) {
+        break;
+      }
+      const limit = Math.min(batchSize, remaining);
+      const matching = store.serviceRequests
+        .filter((req) => {
+          if (req.status !== 'PENDING') return false;
+          if (req.expiresAt.getTime() > now.getTime()) return false;
+          if (params?.requestId && req.id !== params.requestId) return false;
+          if (params?.patientProfileId && req.patientProfileId !== params.patientProfileId) {
+            return false;
+          }
+          if (
+            params?.professionalProfileId &&
+            req.professionalProfileId !== params.professionalProfileId
+          ) {
+            return false;
+          }
+          return true;
+        })
+        .slice(0, limit);
 
-      req.status = 'EXPIRED';
-      req.version += 1;
-      req.expiredAt = now;
-      req.updatedAt = now;
+      let expiredInBatch = 0;
+      let outboxInBatch = 0;
 
-      store.serviceRequestEvents.push({
-        id: nextUuid(),
-        serviceRequestId: req.id,
-        previousStatus: 'PENDING',
-        newStatus: 'EXPIRED',
-        eventType: 'EXPIRED',
-        actorUserId: null,
-        actorType: 'SYSTEM',
-        reason: 'Service request expired after reaching TTL deadline',
-        metadata: null,
-        createdAt: now,
+      for (const req of matching) {
+        req.status = 'EXPIRED';
+        req.version += 1;
+        req.expiredAt = now;
+        req.updatedAt = now;
+
+        const eventId = nextUuid();
+        store.serviceRequestEvents.push({
+          id: eventId,
+          serviceRequestId: req.id,
+          previousStatus: 'PENDING',
+          newStatus: 'EXPIRED',
+          eventType: 'EXPIRED',
+          actorUserId: null,
+          actorType: 'SYSTEM',
+          reason: 'Service request expired after reaching TTL deadline',
+          metadata: null,
+          createdAt: now,
+        });
+
+        if (req.patientUserId !== req.professionalUserId) {
+          const targets = [
+            { recipientUserId: req.patientUserId, category: 'BOOKING_CRITICAL' },
+            { recipientUserId: req.professionalUserId, category: 'EXPIRATION_NOTICES' },
+          ] as const;
+          for (const target of targets) {
+            const key = buildServiceRequestOutboxKey({
+              serviceRequestId: req.id,
+              serviceRequestEventId: eventId,
+              version: req.version,
+              recipientUserId: target.recipientUserId,
+              eventType: 'SERVICE_REQUEST_EXPIRED',
+            });
+            if (!store.outboxEvents.some((o) => o.idempotencyKey === key)) {
+              store.outboxEvents.push({
+                id: nextUuid(),
+                idempotencyKey: key,
+                eventType: 'SERVICE_REQUEST_EXPIRED',
+                aggregateId: req.id,
+                recipientUserId: target.recipientUserId,
+                category: target.category,
+              });
+              outboxInBatch += 1;
+            }
+          }
+        }
+
+        expiredInBatch += 1;
+      }
+
+      params?.onBatch?.({
+        acquiredCount: matching.length,
+        expiredCount: expiredInBatch,
+        outboxEventsCreatedCount: outboxInBatch,
       });
+      totalCount += expiredInBatch;
 
-      count += 1;
+      if (matching.length === 0 || matching.length < limit) {
+        break;
+      }
+      remaining -= matching.length;
     }
 
-    return Promise.resolve(count);
+    return Promise.resolve(totalCount);
   });
 
   vi.spyOn(serviceRequestRepository, 'listByPatientProfile').mockImplementation(
@@ -2179,5 +2253,116 @@ describe('Phase 05 HTTP Integration Tests — Service Requests, Lifecycle, Concu
       },
     });
     expect(reqIncompatibleSvc.statusCode).toBe(409);
+  });
+
+  it('automatically expires overdue PENDING requests via worker scheduler without HTTP calls, persists EXPIRED + OutboxEvents idempotently, and blocks stale accept/cancel races (GAP-P0-06)', async () => {
+    const patient = await registerAndLoginPatient('pat.gap06@lobasy.ao');
+    const prof = await registerAndApproveProfessional({ email: 'prof.gap06@lobasy.ao' });
+
+    const createAt = async (hour: number) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/service-requests',
+        headers: { authorization: `Bearer ${patient.accessToken}` },
+        payload: {
+          professionalProfileId: prof.profileId,
+          serviceId: prof.serviceId,
+          municipality: 'Luanda',
+          zone: 'Maianga',
+          preferredDate: futureMondayUtcIso(hour),
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      return res.json<{ data: { serviceRequest: { id: string } } }>().data.serviceRequest.id;
+    };
+
+    const reqOverdue1 = await createAt(9);
+    const pastDeadline = new Date(Date.now() - 120_000);
+    const stored1 = store.serviceRequests.find((r) => r.id === reqOverdue1);
+    if (!stored1) throw new Error('Stored request 1 not found');
+    stored1.expiresAt = pastDeadline;
+
+    const reqOverdue2 = await createAt(11);
+    const stored2 = store.serviceRequests.find((r) => r.id === reqOverdue2);
+    if (!stored2) throw new Error('Stored request 2 not found');
+    stored2.expiresAt = pastDeadline;
+
+    const reqActiveFuture = await createAt(14);
+
+    // Run unified OutboxWorkerRunner with ServiceRequestExpirationScheduler (batchSize=1, maxPerCycle=5)
+    // WITHOUT issuing any HTTP GET/list/expire calls!
+    const scheduler = new ServiceRequestExpirationScheduler({
+      requests: serviceRequestRepository,
+      workerId: 'w-gap06-int',
+      intervalMs: 1_000,
+      batchSize: 1,
+      maxPerCycle: 5,
+    });
+    const outboxBatchMock = vi.fn().mockResolvedValue({
+      workerId: 'w-gap06-int',
+      acquiredCount: 0,
+      deliveredCount: 0,
+      alreadyFinalizedCount: 0,
+      skippedCount: 0,
+      retriedCount: 0,
+      deadCount: 0,
+      leasesRecoveredCount: 0,
+      leasesRenewedCount: 0,
+    });
+    const worker = new OutboxWorkerRunner({
+      processor: {
+        getWorkerId: () => 'w-gap06-int',
+        processBatch: outboxBatchMock,
+      } as unknown as OutboxProcessor,
+      outbox: { getOutboxMetrics: vi.fn() } as unknown as OutboxRepository,
+      pollIntervalMs: 25,
+      expirationScheduler: scheduler,
+    });
+
+    worker.start();
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline && scheduler.getMetrics().totalCyclesRun < 1) {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    await worker.stop({ timeoutMs: 2_000 });
+
+    // Exactly 2 overdue requests expired automatically; future request stayed PENDING
+    expect(store.serviceRequests.find((r) => r.id === reqOverdue1)?.status).toBe('EXPIRED');
+    expect(store.serviceRequests.find((r) => r.id === reqOverdue2)?.status).toBe('EXPIRED');
+    expect(store.serviceRequests.find((r) => r.id === reqActiveFuture)?.status).toBe('PENDING');
+
+    // Domain events + 2 OutboxEvents per expired request (PATIENT + PROFESSIONAL)
+    for (const id of [reqOverdue1, reqOverdue2]) {
+      const evs = store.serviceRequestEvents.filter(
+        (e) => e.serviceRequestId === id && e.eventType === 'EXPIRED',
+      );
+      expect(evs).toHaveLength(1);
+      const ob = store.outboxEvents.filter(
+        (o) => o.aggregateId === id && o.eventType === 'SERVICE_REQUEST_EXPIRED',
+      );
+      expect(ob).toHaveLength(2);
+    }
+
+    // Re-running forced cycle is 100% idempotent (zero duplicate events/outbox)
+    const secondCycle = await scheduler.runCycle({ force: true });
+    expect(secondCycle.expiredCount).toBe(0);
+    expect(store.outboxEvents).toHaveLength(4);
+
+    // Racing accept/cancel after expiration rejects cleanly with 409 without creating appointments
+    const [acceptRes, cancelRes] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/professional/service-requests/${reqOverdue1}/accept`,
+        headers: { authorization: `Bearer ${prof.accessToken}` },
+      }),
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/service-requests/${reqOverdue2}/cancel`,
+        headers: { authorization: `Bearer ${patient.accessToken}` },
+      }),
+    ]);
+    expect(acceptRes.statusCode).toBe(409);
+    expect(cancelRes.statusCode).toBe(409);
+    expect(store.appointments).toHaveLength(0);
   });
 });

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AllowedDocumentMimeType } from './file-validator.js';
@@ -53,7 +54,11 @@ export class LocalPrivateStorageProvider implements IPrivateDocumentStorageProvi
     const dir = path.dirname(dataPath);
 
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-    await fs.writeFile(dataPath, params.content, { mode: 0o600 });
+    const tmpSuffix = `.${crypto.randomUUID()}.tmp`;
+    const tmpDataPath = `${dataPath}${tmpSuffix}`;
+    const tmpMetaPath = `${metaPath}${tmpSuffix}`;
+
+    await fs.writeFile(tmpDataPath, params.content, { mode: 0o600 });
 
     const meta: LocalObjectMetadata = {
       mimeType: params.mimeType,
@@ -62,7 +67,9 @@ export class LocalPrivateStorageProvider implements IPrivateDocumentStorageProvi
       createdAt: new Date().toISOString(),
     };
 
-    await fs.writeFile(metaPath, JSON.stringify(meta), { encoding: 'utf-8', mode: 0o600 });
+    await fs.writeFile(tmpMetaPath, JSON.stringify(meta), { encoding: 'utf-8', mode: 0o600 });
+    await fs.rename(tmpDataPath, dataPath);
+    await fs.rename(tmpMetaPath, metaPath);
   }
 
   async getObject(storageKey: string): Promise<StoredPrivateObject | null> {

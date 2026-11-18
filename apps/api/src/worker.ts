@@ -25,7 +25,8 @@ export interface WorkerLifecycleDeps {
     | (() => Pick<
         OutboxWorkerRunner,
         'getWorkerId' | 'getMetrics' | 'runOnce' | 'drainAvailableBatches' | 'start' | 'stop'
-      >)
+      > &
+        Partial<Pick<OutboxWorkerRunner, 'getExpirationMetrics' | 'countOverduePendingRequests'>>)
     | undefined;
   registerSignalHandlers?: boolean | undefined;
   onExit?: ((code: number) => void) | undefined;
@@ -102,8 +103,27 @@ export async function startWorkerCli(
 
   if (showMetrics) {
     try {
-      const metrics = await worker.getMetrics();
-      process.stdout.write(JSON.stringify({ workerId: worker.getWorkerId(), metrics }) + '\n');
+      const [metrics, overduePendingCount] = await Promise.all([
+        worker.getMetrics(),
+        worker.countOverduePendingRequests
+          ? worker.countOverduePendingRequests()
+          : Promise.resolve(null),
+      ]);
+      const expirationMetrics = worker.getExpirationMetrics?.() ?? null;
+      const serviceRequestExpiration =
+        expirationMetrics || overduePendingCount !== null
+          ? {
+              ...(expirationMetrics ?? {}),
+              overduePendingCount,
+            }
+          : undefined;
+      process.stdout.write(
+        JSON.stringify({
+          workerId: worker.getWorkerId(),
+          metrics,
+          ...(serviceRequestExpiration ? { serviceRequestExpiration } : {}),
+        }) + '\n',
+      );
       return {
         workerId: worker.getWorkerId(),
         mode,

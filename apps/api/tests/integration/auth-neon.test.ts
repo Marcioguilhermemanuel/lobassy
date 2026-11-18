@@ -10,6 +10,7 @@ import { OfferingRepository } from '../../src/modules/offerings/infrastructure/o
 import { OfferingUseCases } from '../../src/modules/offerings/application/offering.use-cases.js';
 import { DiscoveryRepository } from '../../src/modules/discovery/infrastructure/discovery.repository.js';
 import { ServiceRequestRepository } from '../../src/modules/service-requests/infrastructure/service-request.repository.js';
+import { ServiceRequestExpirationScheduler } from '../../src/modules/service-requests/application/service-request-expiration.scheduler.js';
 import { ServiceRequestUseCases } from '../../src/modules/service-requests/application/service-request.use-cases.js';
 import { SchedulingRepository } from '../../src/modules/scheduling/infrastructure/scheduling.repository.js';
 import { SchedulingUseCases } from '../../src/modules/scheduling/application/scheduling.use-cases.js';
@@ -49,10 +50,15 @@ function resolveNeonUrl(): string {
     return dbEnv;
   }
 
-  // Fallback to reading from .env file
+  // Fallback to reading from .env file (checks current cwd and monorepo root without copying .env)
   try {
-    const envPath = path.resolve(process.cwd(), '.env');
-    if (fs.existsSync(envPath)) {
+    const candidateEnvPaths = [
+      path.resolve(process.cwd(), '.env'),
+      path.resolve(process.cwd(), '../../.env'),
+      path.resolve(import.meta.dirname, '../../../../.env'),
+    ];
+    const envPath = candidateEnvPaths.find((candidate) => fs.existsSync(candidate));
+    if (envPath) {
       const content = fs.readFileSync(envPath, 'utf-8');
       let directUrl = '';
       let dbUrl = '';
@@ -89,6 +95,12 @@ describe.skipIf(!isNeonConfigured)('Real PostgreSQL (NeonDB) Integration Tests',
   let notificationRepo: NotificationRepository;
   let notificationUseCasesNeon: NotificationUseCases;
   const testRunId = `neon_vitest_${Date.now().toString()}_${Math.random().toString(36).slice(2, 6)}`;
+  const phoneRunBase = `${Date.now().toString().slice(-7)}${Math.floor(Math.random() * 9000 + 1000).toString()}`;
+  let phoneSeq = 0;
+  const nextUniqueTestPhone = (): string => {
+    phoneSeq += 1;
+    return `+2449${phoneRunBase}${phoneSeq.toString().padStart(2, '0')}`;
+  };
   const createdUserIds: string[] = [];
   const createdSpecialtyIds: string[] = [];
   const createdCategoryIds: string[] = [];
@@ -210,30 +222,52 @@ describe.skipIf(!isNeonConfigured)('Real PostgreSQL (NeonDB) Integration Tests',
       }
     }
 
-    // Clean up any test records created during testing
-    for (const userId of createdUserIds) {
+    // Clean up any test records created during testing using bulk deleteMany first to minimize WAN round-trips
+    if (createdUserIds.length > 0) {
       try {
-        await client.user.delete({ where: { id: userId } });
+        await client.user.deleteMany({ where: { id: { in: createdUserIds } } });
       } catch {
-        // Ignore cleanup deletion errors if already deleted by cascade
+        for (const userId of createdUserIds) {
+          try {
+            await client.user.delete({ where: { id: userId } });
+          } catch {
+            // Ignore cleanup deletion errors if already deleted by cascade
+          }
+        }
       }
     }
-    for (const specId of createdSpecialtyIds) {
+    if (createdSpecialtyIds.length > 0) {
       try {
-        await client.professionalSpecialty.delete({ where: { id: specId } });
+        await client.professionalSpecialty.deleteMany({
+          where: { id: { in: createdSpecialtyIds } },
+        });
       } catch {
-        // Ignore cleanup deletion errors
+        for (const specId of createdSpecialtyIds) {
+          try {
+            await client.professionalSpecialty.delete({ where: { id: specId } });
+          } catch {
+            // Ignore cleanup deletion errors
+          }
+        }
       }
     }
-    for (const catId of createdCategoryIds) {
+    if (createdCategoryIds.length > 0) {
       try {
-        await client.professionalCategory.delete({ where: { id: catId } });
+        await client.professionalCategory.deleteMany({
+          where: { id: { in: createdCategoryIds } },
+        });
       } catch {
-        // Ignore cleanup deletion errors
+        for (const catId of createdCategoryIds) {
+          try {
+            await client.professionalCategory.delete({ where: { id: catId } });
+          } catch {
+            // Ignore cleanup deletion errors
+          }
+        }
       }
     }
     await client.$disconnect();
-  });
+  }, 120_000);
 
   // -------------------------------------------------------------------------
   // 1. Schema & Migration Status
@@ -1090,6 +1124,68 @@ describe.skipIf(!isNeonConfigured)('Real PostgreSQL (NeonDB) Integration Tests',
       expect(allSubs).toHaveLength(2);
       expect(allDecisions).toHaveLength(2);
     }, 60_000);
+
+    it('rejects concurrent duplicate version writes in PostgreSQL so storageKey version always matches DB version', async () => {
+      const profUser = await repo.createUser({
+        name: 'Prof Concurrent Ver',
+        email: `${testRunId}_prof_ver_race@lobasy.test`,
+        passwordHash: 'hash',
+        role: 'PROFESSIONAL',
+      });
+      createdUserIds.push(profUser.id);
+
+      const profProfile = await client.professionalProfile.findUniqueOrThrow({
+        where: { userId: profUser.id },
+      });
+
+      // Seed v1
+      await verifRepo.saveNewDocumentVersion({
+        professionalProfileId: profProfile.id,
+        uploadedByUserId: profUser.id,
+        documentType: 'IDENTITY_CARD',
+        version: 1,
+        storageKey: `private/verification/${profProfile.id}/identity_card/v1-${testRunId}.pdf`,
+        originalFileName: 'bi-v1.pdf',
+        mimeType: 'application/pdf',
+        sizeBytes: 1024,
+        checksumSha256: 'c'.repeat(64),
+      });
+
+      // Simulate two concurrent uploads computing version: 2
+      const race = await Promise.allSettled([
+        verifRepo.saveNewDocumentVersion({
+          professionalProfileId: profProfile.id,
+          uploadedByUserId: profUser.id,
+          documentType: 'IDENTITY_CARD',
+          version: 2,
+          storageKey: `private/verification/${profProfile.id}/identity_card/v2-a-${testRunId}.pdf`,
+          originalFileName: 'bi-v2a.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 1024,
+          checksumSha256: 'd'.repeat(64),
+        }),
+        verifRepo.saveNewDocumentVersion({
+          professionalProfileId: profProfile.id,
+          uploadedByUserId: profUser.id,
+          documentType: 'IDENTITY_CARD',
+          version: 2,
+          storageKey: `private/verification/${profProfile.id}/identity_card/v2-b-${testRunId}.pdf`,
+          originalFileName: 'bi-v2b.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 1024,
+          checksumSha256: 'e'.repeat(64),
+        }),
+      ]);
+
+      expect(race.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(race.filter((r) => r.status === 'rejected')).toHaveLength(1);
+
+      const docs = await verifRepo.listDocumentsByProfessionalProfileId(profProfile.id);
+      expect(docs).toHaveLength(2);
+      const current = docs.find((d) => d.isCurrent);
+      expect(current?.version).toBe(2);
+      expect(current?.storageKey).toContain('/v2-');
+    }, 30_000);
   });
 
   // -------------------------------------------------------------------------
@@ -1734,7 +1830,7 @@ describe.skipIf(!isNeonConfigured)('Real PostgreSQL (NeonDB) Integration Tests',
         repo.createUser({
           name: `Pat1 P06DB ${testRunId}`,
           email: `${testRunId}_pat1_p06db@lobasy.test`,
-          phone: '+244923100101',
+          phone: nextUniqueTestPhone(),
           passwordHash: 'hash',
           role: 'PATIENT',
           patientProfile: { municipality: 'Luanda', zone: 'Maianga' },
@@ -1742,7 +1838,7 @@ describe.skipIf(!isNeonConfigured)('Real PostgreSQL (NeonDB) Integration Tests',
         repo.createUser({
           name: `Pat2 P06DB ${testRunId}`,
           email: `${testRunId}_pat2_p06db@lobasy.test`,
-          phone: '+244923100102',
+          phone: nextUniqueTestPhone(),
           passwordHash: 'hash',
           role: 'PATIENT',
           patientProfile: { municipality: 'Luanda', zone: 'Maianga' },
@@ -1750,7 +1846,7 @@ describe.skipIf(!isNeonConfigured)('Real PostgreSQL (NeonDB) Integration Tests',
         repo.createUser({
           name: `Prof P06DB ${testRunId}`,
           email: `${testRunId}_prof_p06db@lobasy.test`,
-          phone: '+244923200101',
+          phone: nextUniqueTestPhone(),
           passwordHash: 'hash',
           role: 'PROFESSIONAL',
           professionalProfile: {
@@ -1969,7 +2065,7 @@ describe.skipIf(!isNeonConfigured)('Real PostgreSQL (NeonDB) Integration Tests',
         repo.createUser({
           name: `Pat1 P06AD ${testRunId}`,
           email: `${testRunId}_pat1_p06ad@lobasy.test`,
-          phone: '+244923100201',
+          phone: nextUniqueTestPhone(),
           passwordHash: 'hash',
           role: 'PATIENT',
           patientProfile: { municipality: 'Luanda', zone: 'Maianga' },
@@ -1977,7 +2073,7 @@ describe.skipIf(!isNeonConfigured)('Real PostgreSQL (NeonDB) Integration Tests',
         repo.createUser({
           name: `Pat2 P06AD ${testRunId}`,
           email: `${testRunId}_pat2_p06ad@lobasy.test`,
-          phone: '+244923100202',
+          phone: nextUniqueTestPhone(),
           passwordHash: 'hash',
           role: 'PATIENT',
           patientProfile: { municipality: 'Luanda', zone: 'Maianga' },
@@ -1985,7 +2081,7 @@ describe.skipIf(!isNeonConfigured)('Real PostgreSQL (NeonDB) Integration Tests',
         repo.createUser({
           name: `Prof P06AD ${testRunId}`,
           email: `${testRunId}_prof_p06ad@lobasy.test`,
-          phone: '+244923200201',
+          phone: nextUniqueTestPhone(),
           passwordHash: 'hash',
           role: 'PROFESSIONAL',
           professionalProfile: {
@@ -2234,7 +2330,7 @@ describe.skipIf(!isNeonConfigured)('Real PostgreSQL (NeonDB) Integration Tests',
         repo.createUser({
           name: `Pat1 P06EG ${testRunId}`,
           email: `${testRunId}_pat1_p06eg@lobasy.test`,
-          phone: '+244923100301',
+          phone: nextUniqueTestPhone(),
           passwordHash: 'hash',
           role: 'PATIENT',
           patientProfile: { municipality: 'Luanda', zone: 'Maianga' },
@@ -2242,7 +2338,7 @@ describe.skipIf(!isNeonConfigured)('Real PostgreSQL (NeonDB) Integration Tests',
         repo.createUser({
           name: `Pat2 P06EG ${testRunId}`,
           email: `${testRunId}_pat2_p06eg@lobasy.test`,
-          phone: '+244923100302',
+          phone: nextUniqueTestPhone(),
           passwordHash: 'hash',
           role: 'PATIENT',
           patientProfile: { municipality: 'Luanda', zone: 'Maianga' },
@@ -2250,7 +2346,7 @@ describe.skipIf(!isNeonConfigured)('Real PostgreSQL (NeonDB) Integration Tests',
         repo.createUser({
           name: `Prof P06EG ${testRunId}`,
           email: `${testRunId}_prof_p06eg@lobasy.test`,
-          phone: '+244923200301',
+          phone: nextUniqueTestPhone(),
           passwordHash: 'hash',
           role: 'PROFESSIONAL',
           professionalProfile: {
@@ -4918,5 +5014,645 @@ describe.skipIf(!isNeonConfigured)('Real PostgreSQL (NeonDB) Integration Tests',
         }
       }
     }, 90_000);
+  });
+
+  // -------------------------------------------------------------------------
+  // GAP-P0-06 Real PostgreSQL — Automatic Bounded ServiceRequest Expiration
+  // -------------------------------------------------------------------------
+  describe('GAP-P0-06 Real PostgreSQL — Automatic Bounded ServiceRequest Expiration', () => {
+    function nextMondaySlotUtc(hourUtc: number, weekOffset = 1): Date {
+      const target = new Date();
+      const daysUntilMonday = (8 - target.getUTCDay()) % 7 || 7;
+      target.setUTCDate(target.getUTCDate() + daysUntilMonday + (weekOffset - 1) * 7);
+      target.setUTCHours(hourUtc, 0, 0, 0);
+      return target;
+    }
+
+    async function seedIsolatedRequestActors(suffix: string) {
+      const cat = await client.professionalCategory.create({
+        data: {
+          name: `Cat P06 ${suffix} ${testRunId}`,
+          slug: `cat-p06-${suffix}-${testRunId}`.toLowerCase(),
+          isActive: true,
+        },
+      });
+      createdCategoryIds.push(cat.id);
+
+      const spec = await client.professionalSpecialty.create({
+        data: {
+          categoryId: cat.id,
+          name: `Spec P06 ${suffix} ${testRunId}`,
+          slug: `spec-p06-${suffix}-${testRunId}`.toLowerCase(),
+          isActive: true,
+        },
+      });
+      createdSpecialtyIds.push(spec.id);
+
+      const patUser = await repo.createUser({
+        name: `Pat P06 ${suffix}`,
+        email: `${testRunId}_pat_p06_${suffix}@lobasy.test`,
+        passwordHash: 'hash',
+        role: 'PATIENT',
+        patientProfile: { municipality: 'Luanda', zone: 'Maianga' },
+      });
+      createdUserIds.push(patUser.id);
+
+      const profUser = await repo.createUser({
+        name: `Prof P06 ${suffix}`,
+        email: `${testRunId}_prof_p06_${suffix}@lobasy.test`,
+        passwordHash: 'hash',
+        role: 'PROFESSIONAL',
+        professionalProfile: {
+          categoryId: cat.id,
+          specialtyId: spec.id,
+          municipality: 'Luanda',
+          zone: 'Maianga',
+        },
+      });
+      createdUserIds.push(profUser.id);
+
+      const [patProfile, profProfile] = await Promise.all([
+        client.patientProfile.findUniqueOrThrow({ where: { userId: patUser.id } }),
+        client.professionalProfile.findUniqueOrThrow({ where: { userId: profUser.id } }),
+      ]);
+
+      await client.professionalProfile.update({
+        where: { id: profProfile.id },
+        data: {
+          verificationStatus: 'APPROVED',
+          isActive: true,
+          isAdminDeactivated: false,
+        },
+      });
+
+      const svc = await client.professionalService.create({
+        data: {
+          professionalProfileId: profProfile.id,
+          categoryId: cat.id,
+          specialtyId: spec.id,
+          name: `Consulta P06 ${suffix}`,
+          normalizedName: `consulta p06 ${suffix} ${testRunId}`.toLowerCase(),
+          priceAmount: 10_000,
+          currency: 'AOA',
+          durationMinutes: 60,
+          isActive: true,
+        },
+      });
+
+      await client.professionalServiceZone.create({
+        data: {
+          professionalProfileId: profProfile.id,
+          municipality: 'Luanda',
+          zone: 'Maianga',
+          normalizedKey: 'luanda::maianga',
+          isActive: true,
+        },
+      });
+
+      await client.professionalAvailabilitySlot.create({
+        data: {
+          professionalProfileId: profProfile.id,
+          dayOfWeek: 'MONDAY',
+          startTime: '08:00',
+          endTime: '18:00',
+          startMinuteOfDay: 480,
+          endMinuteOfDay: 1080,
+          timezone: 'Africa/Luanda',
+          isActive: true,
+        },
+      });
+
+      return { cat, spec, patUser, profUser, patProfile, profProfile, svc };
+    }
+
+    async function cleanupIsolatedActors(ids: {
+      userIds: string[];
+      specIds: string[];
+      catIds: string[];
+    }) {
+      try {
+        if (ids.userIds.length > 0) {
+          await client.notification.deleteMany({
+            where: { recipientUserId: { in: ids.userIds } },
+          });
+          await client.outboxEvent.deleteMany({
+            where: { recipientUserId: { in: ids.userIds } },
+          });
+          await client.appointment.deleteMany({
+            where: {
+              OR: [
+                { patientUserId: { in: ids.userIds } },
+                { professionalUserId: { in: ids.userIds } },
+              ],
+            },
+          });
+          await client.serviceRequestEvent.deleteMany({
+            where: {
+              serviceRequest: {
+                OR: [
+                  { patientUserId: { in: ids.userIds } },
+                  { professionalUserId: { in: ids.userIds } },
+                ],
+              },
+            },
+          });
+          await client.serviceRequest.deleteMany({
+            where: {
+              OR: [
+                { patientUserId: { in: ids.userIds } },
+                { professionalUserId: { in: ids.userIds } },
+              ],
+            },
+          });
+          await client.professionalService.deleteMany({
+            where: { professionalProfile: { userId: { in: ids.userIds } } },
+          });
+          await client.professionalServiceZone.deleteMany({
+            where: { professionalProfile: { userId: { in: ids.userIds } } },
+          });
+          await client.professionalAvailabilitySlot.deleteMany({
+            where: { professionalProfile: { userId: { in: ids.userIds } } },
+          });
+          await client.user.deleteMany({ where: { id: { in: ids.userIds } } });
+        }
+        if (ids.specIds.length > 0) {
+          await client.professionalSpecialty.deleteMany({ where: { id: { in: ids.specIds } } });
+        }
+        if (ids.catIds.length > 0) {
+          await client.professionalCategory.deleteMany({ where: { id: { in: ids.catIds } } });
+        }
+      } catch {
+        // Fallback handled by suite afterAll
+      }
+    }
+
+    it('expires overdue PENDING requests in bounded batches via worker loop, preserves non-overdue/non-PENDING rows, delivers Outbox notifications, and remains idempotent', async () => {
+      const localUserIds: string[] = [];
+      const localSpecIds: string[] = [];
+      const localCatIds: string[] = [];
+
+      try {
+        if (createdUserIds.length > 0) {
+          await client.notification.deleteMany({
+            where: { recipientUserId: { in: createdUserIds } },
+          });
+          await client.outboxEvent.deleteMany({
+            where: { recipientUserId: { in: createdUserIds } },
+          });
+        }
+
+        const { cat, spec, patUser, profUser, patProfile, profProfile, svc } =
+          await seedIsolatedRequestActors('batches');
+        localUserIds.push(patUser.id, profUser.id);
+        localSpecIds.push(spec.id);
+        localCatIds.push(cat.id);
+
+        const baseNow = new Date();
+        const pastBase = new Date(baseNow.getTime() - 3_600_000);
+        const futureDeadline = new Date(baseNow.getTime() + 86_400_000);
+
+        const srRepo = new ServiceRequestRepository(client);
+        const outboxRepo = new OutboxRepository(client);
+
+        // Insert 5 overdue PENDING requests + 1 non-overdue PENDING + 1 overdue ACCEPTED (must NOT expire)
+        const baseCreate = {
+          patientProfileId: patProfile.id,
+          patientUserId: patUser.id,
+          professionalProfileId: profProfile.id,
+          professionalUserId: profUser.id,
+          serviceId: svc.id,
+          serviceName: svc.name,
+          serviceDescription: null,
+          servicePriceAmount: svc.priceAmount,
+          serviceCurrency: 'AOA',
+          serviceDurationMinutes: 60,
+          categoryId: cat.id,
+          specialtyId: spec.id,
+          municipality: 'Luanda',
+          zone: 'Maianga',
+          normalizedZoneKey: 'luanda::maianga',
+          preferredDate: nextMondaySlotUtc(9, 1),
+        };
+
+        const overdueIds: string[] = [];
+        for (let i = 0; i < 5; i += 1) {
+          const row = await client.serviceRequest.create({
+            data: {
+              ...baseCreate,
+              status: 'PENDING',
+              expiresAt: new Date(pastBase.getTime() + i * 1_000),
+              createdAt: pastBase,
+            },
+          });
+          overdueIds.push(row.id);
+        }
+
+        const activeFutureReq = await client.serviceRequest.create({
+          data: {
+            ...baseCreate,
+            status: 'PENDING',
+            expiresAt: futureDeadline,
+            createdAt: baseNow,
+          },
+        });
+
+        const acceptedOldReq = await client.serviceRequest.create({
+          data: {
+            ...baseCreate,
+            status: 'ACCEPTED',
+            acceptedAt: pastBase,
+            expiresAt: pastBase,
+            createdAt: pastBase,
+          },
+        });
+
+        const silentLogger = {
+          info: () => undefined,
+          warn: () => undefined,
+          error: () => undefined,
+        };
+
+        // Cycle 1: batchSize=2, maxPerCycle=4 -> expires exactly 4 overdue in 2 bounded batches
+        const scheduler = new ServiceRequestExpirationScheduler({
+          requests: srRepo,
+          workerId: `p06-batch-${testRunId}`,
+          intervalMs: 60_000,
+          batchSize: 2,
+          maxPerCycle: 4,
+          logger: silentLogger,
+        });
+
+        const cycle1 = await scheduler.runCycle({ force: true });
+        expect(cycle1.ran).toBe(true);
+        expect(cycle1.batchesProcessed).toBe(2);
+        expect(cycle1.expiredCount).toBe(4);
+        expect(cycle1.hitCycleLimit).toBe(true);
+
+        const afterCycle1Expired = await client.serviceRequest.count({
+          where: { id: { in: overdueIds }, status: 'EXPIRED' },
+        });
+        expect(afterCycle1Expired).toBe(4);
+
+        // Run unified OutboxWorkerRunner to expire the 5th overdue request AND deliver all 10 notifications
+        const unifiedRunner = new OutboxWorkerRunner({
+          outbox: outboxRepo,
+          processor: new OutboxProcessor(outboxRepo, {
+            workerId: `p06-unified-${testRunId}`,
+            batchSize: 10,
+            baseBackoffMs: 1_000,
+            logger: silentLogger,
+          }),
+          expirationScheduler: scheduler,
+          pollIntervalMs: 500,
+          logger: silentLogger,
+        });
+
+        // Force scheduler interval due via runOnce or drainAvailableBatches
+        await unifiedRunner.drainAvailableBatches(10);
+
+        // Repeat expiration sweep -> idempotent (0 more expired)
+        const idempotentCycle = await scheduler.runCycle({ force: true });
+        expect(idempotentCycle.expiredCount).toBe(0);
+
+        const [expiredRows, futureCheck, acceptedCheck, expEvents, outboxEvents, deliveredNotifs] =
+          await Promise.all([
+            client.serviceRequest.findMany({ where: { id: { in: overdueIds } } }),
+            client.serviceRequest.findUniqueOrThrow({ where: { id: activeFutureReq.id } }),
+            client.serviceRequest.findUniqueOrThrow({ where: { id: acceptedOldReq.id } }),
+            client.serviceRequestEvent.findMany({
+              where: { serviceRequestId: { in: overdueIds }, eventType: 'EXPIRED' },
+            }),
+            client.outboxEvent.findMany({
+              where: { aggregateId: { in: overdueIds }, eventType: 'SERVICE_REQUEST_EXPIRED' },
+            }),
+            client.notification.findMany({
+              where: {
+                recipientUserId: { in: [patUser.id, profUser.id] },
+                type: 'SERVICE_REQUEST_EXPIRED',
+              },
+            }),
+          ]);
+
+        expect(expiredRows.every((r) => r.status === 'EXPIRED' && r.expiredAt !== null)).toBe(true);
+        expect(futureCheck.status).toBe('PENDING');
+        expect(futureCheck.expiredAt).toBeNull();
+        expect(acceptedCheck.status).toBe('ACCEPTED');
+        expect(expEvents).toHaveLength(5);
+        expect(outboxEvents).toHaveLength(10);
+        expect(outboxEvents.every((o) => o.status === 'PROCESSED')).toBe(true);
+        expect(deliveredNotifs).toHaveLength(10);
+      } finally {
+        await cleanupIsolatedActors({
+          userIds: localUserIds,
+          specIds: localSpecIds,
+          catIds: localCatIds,
+        });
+      }
+    }, 120_000);
+
+    it('handles concurrent workers, accept-vs-expire races, and DB failure recovery on NeonDB without duplicate effects', async () => {
+      const localUserIds: string[] = [];
+      const localSpecIds: string[] = [];
+      const localCatIds: string[] = [];
+
+      try {
+        const { cat, spec, patUser, profUser, patProfile, profProfile, svc } =
+          await seedIsolatedRequestActors('conc');
+        localUserIds.push(patUser.id, profUser.id);
+        localSpecIds.push(spec.id);
+        localCatIds.push(cat.id);
+
+        const srRepo = new ServiceRequestRepository(client);
+        const now = new Date();
+        const past = new Date(now.getTime() - 120_000);
+
+        const baseCreate = {
+          patientProfileId: patProfile.id,
+          patientUserId: patUser.id,
+          professionalProfileId: profProfile.id,
+          professionalUserId: profUser.id,
+          serviceId: svc.id,
+          serviceName: svc.name,
+          serviceDescription: null,
+          servicePriceAmount: svc.priceAmount,
+          serviceCurrency: 'AOA',
+          serviceDurationMinutes: 60,
+          categoryId: cat.id,
+          specialtyId: spec.id,
+          municipality: 'Luanda',
+          zone: 'Maianga',
+          normalizedZoneKey: 'luanda::maianga',
+          preferredDate: nextMondaySlotUtc(11, 1),
+        };
+
+        // 1) Two concurrent schedulers competing on 6 overdue requests via FOR UPDATE SKIP LOCKED
+        const concIds: string[] = [];
+        for (let i = 0; i < 6; i += 1) {
+          const row = await client.serviceRequest.create({
+            data: {
+              ...baseCreate,
+              status: 'PENDING',
+              expiresAt: new Date(past.getTime() + i * 500),
+              createdAt: past,
+            },
+          });
+          concIds.push(row.id);
+        }
+
+        const silentLogger = {
+          info: () => undefined,
+          warn: () => undefined,
+          error: () => undefined,
+        };
+
+        const schedA = new ServiceRequestExpirationScheduler({
+          requests: srRepo,
+          workerId: `p06-conc-a-${testRunId}`,
+          batchSize: 2,
+          maxPerCycle: 10,
+          logger: silentLogger,
+        });
+        const schedB = new ServiceRequestExpirationScheduler({
+          requests: srRepo,
+          workerId: `p06-conc-b-${testRunId}`,
+          batchSize: 2,
+          maxPerCycle: 10,
+          logger: silentLogger,
+        });
+
+        const [resA, resB] = await Promise.all([
+          schedA.runCycle({ force: true }),
+          schedB.runCycle({ force: true }),
+        ]);
+
+        expect(resA.ran).toBe(true);
+        expect(resB.ran).toBe(true);
+        expect(resA.expiredCount + resB.expiredCount).toBe(6);
+
+        const [concRows, concEvents, concOutbox] = await Promise.all([
+          client.serviceRequest.findMany({ where: { id: { in: concIds } } }),
+          client.serviceRequestEvent.findMany({
+            where: { serviceRequestId: { in: concIds }, eventType: 'EXPIRED' },
+          }),
+          client.outboxEvent.findMany({
+            where: { aggregateId: { in: concIds }, eventType: 'SERVICE_REQUEST_EXPIRED' },
+          }),
+        ]);
+        expect(concRows.every((r) => r.status === 'EXPIRED')).toBe(true);
+        expect(concEvents).toHaveLength(6);
+        expect(concOutbox).toHaveLength(12);
+
+        // 2) Concurrent race between acceptance and expiration on a boundary PENDING request
+        const raceSlot = nextMondaySlotUtc(15, 2);
+        const raceNow = new Date();
+        const raceExpires = new Date(raceNow.getTime() + 10_000);
+        const { request: raceReq } = await srRepo.createServiceRequestAtomic({
+          patientProfileId: patProfile.id,
+          patientUserId: patUser.id,
+          professionalProfileId: profProfile.id,
+          professionalUserId: profUser.id,
+          serviceId: svc.id,
+          serviceName: svc.name,
+          serviceDescription: null,
+          servicePriceAmount: svc.priceAmount,
+          serviceCurrency: 'AOA',
+          serviceDurationMinutes: 60,
+          categoryId: cat.id,
+          specialtyId: spec.id,
+          municipality: 'Luanda',
+          zone: 'Maianga',
+          normalizedZoneKey: 'luanda::maianga',
+          preferredDate: raceSlot,
+          now: raceNow,
+          expiresAt: raceExpires,
+        });
+
+        // Force expiration deadline comparison slightly after raceExpires while accept runs near boundary
+        const expireAtFutureMoment = new Date(raceExpires.getTime() + 5_000);
+        const [acceptOutcome, expireOutcome] = await Promise.allSettled([
+          srRepo.acceptServiceRequestAndReserveAppointmentAtomic({
+            requestId: raceReq.id,
+            expectedVersion: raceReq.version,
+            professionalProfileId: profProfile.id,
+            actorUserId: profUser.id,
+            now: raceNow,
+          }),
+          srRepo.expireOverdueRequestsAtomic({
+            requestId: raceReq.id,
+            now: expireAtFutureMoment,
+          }),
+        ]);
+
+        const raceFinal = await client.serviceRequest.findUniqueOrThrow({
+          where: { id: raceReq.id },
+          include: { appointment: true, events: true },
+        });
+        expect(['ACCEPTED', 'EXPIRED']).toContain(raceFinal.status);
+        if (raceFinal.status === 'ACCEPTED') {
+          expect(acceptOutcome.status).toBe('fulfilled');
+          expect(raceFinal.appointment).not.toBeNull();
+          expect(raceFinal.events.some((e) => e.eventType === 'EXPIRED')).toBe(false);
+        } else {
+          expect(expireOutcome.status).toBe('fulfilled');
+          expect(raceFinal.appointment).toBeNull();
+          expect(raceFinal.events.filter((e) => e.eventType === 'EXPIRED')).toHaveLength(1);
+        }
+
+        // 3) DB failure recovery: failed cycle leaves request PENDING cleanly, next cycle recovers and expires
+        const recoveryReq = await client.serviceRequest.create({
+          data: {
+            ...baseCreate,
+            preferredDate: nextMondaySlotUtc(16, 2),
+            status: 'PENDING',
+            expiresAt: past,
+            createdAt: past,
+          },
+        });
+
+        let shouldFailOnce = true;
+        const flakyWrapper: Pick<
+          ServiceRequestRepository,
+          'expireOverdueRequestsAtomic' | 'countOverduePending'
+        > = {
+          expireOverdueRequestsAtomic: (params) => {
+            if (shouldFailOnce) {
+              shouldFailOnce = false;
+              return Promise.reject(new Error('Simulated NeonDB connection drop'));
+            }
+            return srRepo.expireOverdueRequestsAtomic(params);
+          },
+          countOverduePending: (d) => srRepo.countOverduePending(d),
+        };
+
+        const recoveryScheduler = new ServiceRequestExpirationScheduler({
+          requests: flakyWrapper,
+          workerId: `p06-rec-${testRunId}`,
+          intervalMs: 1_000,
+          batchSize: 5,
+          maxPerCycle: 10,
+          logger: silentLogger,
+        });
+
+        const failedCycle = await recoveryScheduler.runCycle({ force: true });
+        expect(failedCycle.ran).toBe(false);
+        expect(failedCycle.skippedReason).toBe('error');
+
+        const stillPending = await client.serviceRequest.findUniqueOrThrow({
+          where: { id: recoveryReq.id },
+        });
+        expect(stillPending.status).toBe('PENDING');
+
+        const recoveredCycle = await recoveryScheduler.runCycle({ force: true });
+        expect(recoveredCycle.ran).toBe(true);
+        expect(recoveredCycle.expiredCount).toBe(1);
+
+        const finalRecovered = await client.serviceRequest.findUniqueOrThrow({
+          where: { id: recoveryReq.id },
+        });
+        expect(finalRecovered.status).toBe('EXPIRED');
+      } finally {
+        await cleanupIsolatedActors({
+          userIds: localUserIds,
+          specIds: localSpecIds,
+          catIds: localCatIds,
+        });
+      }
+    }, 120_000);
+
+    it('uses service_requests_status_expires_at_idx without Sort and drains high-volume batches in bounded cycles on NeonDB (Fase F)', async () => {
+      const localUserIds: string[] = [];
+      const localSpecIds: string[] = [];
+      const localCatIds: string[] = [];
+
+      try {
+        // 1) Verify execution plan uses composite index (status, expires_at) directly
+        const explainLines = await client.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
+          const rows = await tx.$queryRawUnsafe<{ 'QUERY PLAN': string }[]>(`
+            EXPLAIN (FORMAT TEXT)
+            SELECT "id", "version"
+            FROM "service_requests"
+            WHERE "status" = 'PENDING'
+              AND "expires_at" <= NOW()
+            ORDER BY "expires_at" ASC
+            FOR UPDATE SKIP LOCKED
+            LIMIT 25
+          `);
+          return rows.map((r) => r['QUERY PLAN']).join('\n');
+        });
+        expect(explainLines).toContain('service_requests_status_expires_at_idx');
+        expect(explainLines).not.toContain('Seq Scan');
+
+        // 2) Create 30 overdue requests and drain via bounded batches (batchSize=10, maxPerCycle=20)
+        const { cat, spec, patUser, profUser, patProfile, profProfile, svc } =
+          await seedIsolatedRequestActors('perf');
+        localUserIds.push(patUser.id, profUser.id);
+        localSpecIds.push(spec.id);
+        localCatIds.push(cat.id);
+
+        const past = new Date(Date.now() - 600_000);
+        const batchData = Array.from({ length: 30 }, (_, idx) => ({
+          patientProfileId: patProfile.id,
+          patientUserId: patUser.id,
+          professionalProfileId: profProfile.id,
+          professionalUserId: profUser.id,
+          serviceId: svc.id,
+          serviceName: svc.name,
+          servicePriceAmount: svc.priceAmount,
+          serviceCurrency: 'AOA',
+          serviceDurationMinutes: 60,
+          categoryId: cat.id,
+          specialtyId: spec.id,
+          municipality: 'Luanda',
+          zone: 'Maianga',
+          normalizedZoneKey: 'luanda::maianga',
+          preferredDate: nextMondaySlotUtc(9 + (idx % 6), 1),
+          status: 'PENDING' as const,
+          expiresAt: new Date(past.getTime() + idx * 1_000),
+          createdAt: past,
+        }));
+
+        await client.serviceRequest.createMany({ data: batchData });
+
+        const srRepo = new ServiceRequestRepository(client);
+        const silentLogger = {
+          info: () => undefined,
+          warn: () => undefined,
+          error: () => undefined,
+        };
+        const perfScheduler = new ServiceRequestExpirationScheduler({
+          requests: srRepo,
+          workerId: `p06-perf-${testRunId}`,
+          intervalMs: 60_000,
+          batchSize: 10,
+          maxPerCycle: 20,
+          logger: silentLogger,
+        });
+
+        const cycle1 = await perfScheduler.runCycle({ force: true });
+        expect(cycle1.ran).toBe(true);
+        expect(cycle1.expiredCount).toBe(20);
+        expect(cycle1.batchesProcessed).toBe(2);
+        expect(cycle1.hitCycleLimit).toBe(true);
+
+        const cycle2 = await perfScheduler.runCycle({ force: true });
+        expect(cycle2.ran).toBe(true);
+        expect(cycle2.expiredCount).toBe(10);
+        // Remaining 10 matches batchSize (10), so scheduler executes batch 1 (10 rows) + 1 terminating empty scan (0 rows)
+        expect(cycle2.batchesProcessed).toBe(2);
+        expect(cycle2.hitCycleLimit).toBe(false);
+
+        const remainingOverdue = await client.serviceRequest.count({
+          where: { patientUserId: patUser.id, status: 'PENDING' },
+        });
+        expect(remainingOverdue).toBe(0);
+      } finally {
+        await cleanupIsolatedActors({
+          userIds: localUserIds,
+          specIds: localSpecIds,
+          catIds: localCatIds,
+        });
+      }
+    }, 120_000);
   });
 });

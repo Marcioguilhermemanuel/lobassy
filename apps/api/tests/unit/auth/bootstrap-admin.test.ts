@@ -429,6 +429,12 @@ describe('GAP-P0-03 Unit Tests — Safe Initial Admin Bootstrap', () => {
       DATABASE_URL: 'postgresql://user:pass@host:5432/lobasy_prod',
       JWT_SECRET: 'prod-jwt-secret-that-is-over-32-characters-long!',
       PRIVATE_STORAGE_SIGNING_SECRET: 'prod-storage-secret-that-is-over-32-characters-long!',
+      PRIVATE_STORAGE_PROVIDER: 's3',
+      PRIVATE_STORAGE_S3_BUCKET: 'lobasy-kyc-prod',
+      PRIVATE_STORAGE_S3_REGION: 'auto',
+      PRIVATE_STORAGE_S3_ENDPOINT: 'https://account123.r2.cloudflarestorage.com',
+      PRIVATE_STORAGE_S3_ACCESS_KEY_ID: 'r2-access-key',
+      PRIVATE_STORAGE_S3_SECRET_ACCESS_KEY: 'r2-secret-key',
     });
     expect(parsedProdEnv.NODE_ENV).toBe('production');
 

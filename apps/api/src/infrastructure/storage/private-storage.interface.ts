@@ -21,6 +21,8 @@ export interface IPrivateDocumentStorageProvider {
   getObject(storageKey: string): Promise<StoredPrivateObject | null>;
   deleteObject(storageKey: string): Promise<void>;
   exists(storageKey: string): Promise<boolean>;
+  checkHealth?(timeoutMs?: number): Promise<void>;
+  close?(): Promise<void>;
 }
 
 /**

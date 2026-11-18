@@ -209,8 +209,12 @@ lobasy-backend/
 - **Helmet** — headers HTTP de segurança (CSP, HSTS, X-Frame-Options, etc.)
 - **CORS** com allowlist explícita — sem wildcard em produção
 - **Rate limiting** global configurável
-- **Redaction** de dados sensíveis nos logs (passwords, tokens, cookies, DATABASE_URL)
+- **Redaction** de dados sensíveis nos logs (passwords, tokens, cookies, DATABASE_URL, REDIS_URL)
 - **Validação de configuração** no arranque — falha rápida se inválida
+- **Rate limiting distribuído e `trustProxy` explícito (`GAP-P0-05`):**
+  - `TRUST_PROXY` nunca confia em cabeçalhos `X-Forwarded-For` por defeito (`false`), rejeita wildcards (`true`, `*`, `0.0.0.0/0`, `::/0`) e exige uma allowlist explícita de IPs, CIDRs ou sub-redes (`loopback`, `linklocal`, `uniquelocal`) + opcional `TRUST_PROXY_HOPS`.
+  - Em ambientes multi-réplica/produção, `RATE_LIMIT_STORE=redis` + `REDIS_URL` partilham contadores atómicos em Redis via script Lua com TTL por janela e namespaces isolados por rota/política.
+  - Política diferenciada de indisponibilidade (`RATE_LIMIT_FAILURE_POLICY=differentiated`): rotas críticas de autenticação (`/auth/login`, `/forgot-password`, `/reset-password`, `/register`, `/refresh`) falham fechado (`503 RATE_LIMIT_UNAVAILABLE`), enquanto rotas gerais degradam para throttling local mais restrito (`RATE_LIMIT_LOCAL_FALLBACK_DIVISOR`) com registo estruturado de erro (sem expor credenciais).
 - Stack traces nunca expostos em produção
 - Container de produção corre como utilizador não-root
 
@@ -238,6 +242,10 @@ As fases seguintes adicionarão os módulos de negócio:
     2. **API (`--target runner`, `node dist/server.js`):** arranca apenas após sucesso de migrations, com `OUTBOX_EMBEDDED_WORKER_ENABLED=false`.
     3. **Worker contínuo (`--target runner`, `node dist/worker.js` / `pnpm worker:start`):** usa a mesma imagem `runner`, processa continuamente a Outbox, trata `SIGTERM`/`SIGINT` com encerramento gracioso até 25s e desliga ligações Prisma antes de sair. Scripts auxiliares compilados: `worker:start:once`, `worker:start:drain`, `worker:start:metrics`.
   - O CI (`.github/workflows/ci.yml`) valida `pnpm db:migrate:prod` (duas execuções para comprovar idempotência), `pnpm build` e `node dist/worker.js --metrics` contra PostgreSQL real; a configuração concreta do serviço contínuo e hooks de release na plataforma cloud alvo (Render/Fly/Cloud Run/ECS) depende dos manifestos/secrets dessa plataforma.
+- **Expiração Automática de `ServiceRequests` Pendentes (`GAP-P0-06`):**
+  - Integrada no loop sequencial do `OutboxWorkerRunner` (`src/worker.ts` → `dist/worker.js`) através do `ServiceRequestExpirationScheduler` (`src/modules/service-requests/application/service-request-expiration.scheduler.ts`), executando também em `--once` e `--drain` e reportando telemetria em `--metrics`.
+  - Processa apenas pedidos `PENDING` com `expires_at <= now` em lotes limitados (`SERVICE_REQUEST_EXPIRATION_BATCH_SIZE`, default `25`) e teto por ciclo (`SERVICE_REQUEST_EXPIRATION_MAX_PER_CYCLE`, default `100`) a cada `SERVICE_REQUEST_EXPIRATION_INTERVAL_MS` (`60000ms`), usando `FOR UPDATE SKIP LOCKED` sobre `service_requests_status_expires_at_idx` + atualização atómica CAS (`PENDING` → `EXPIRED`), registo de `ServiceRequestEvent` e enfileiramento idempotente de 2 `OutboxEvent`s (`SERVICE_REQUEST_EXPIRED`) na mesma transação.
+  - Por correr em ciclos limitados antes de cada lote da Outbox, múltiplas réplicas concorrentes não processam os mesmos registos e a entrega da Outbox nunca fica bloqueada indefinidamente por acumulação de expirados.
 - **Contas suspensas e acesso à interface:** Eventos da categoria essencial `ACCOUNT_MODERATION` (suspensão, levantamento de suspensão, desativação e reativação) são persistidos normalmente para utilizadores existentes mesmo que a conta esteja `SUSPENDED`. Contudo, o middleware HTTP (`authPlugin` e `/auth/login`) continua a bloquear tokens de contas `SUSPENDED` (`403 Account is suspended`); essas notificações permanecem armazenadas na BD para histórico e consulta após reativação ou futura integração com canais externos.
 
 ## Bootstrap Seguro do Primeiro Administrador (`GAP-P0-03`)

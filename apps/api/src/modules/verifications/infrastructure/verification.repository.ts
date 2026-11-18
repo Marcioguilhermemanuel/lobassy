@@ -124,83 +124,107 @@ export class VerificationRepository {
   async saveNewDocumentVersion(
     data: SaveNewDocumentVersionData,
   ): Promise<{ document: VerificationDocument; previousVersion: number | null }> {
-    return this.db.$transaction(
-      async (tx) => {
-        const [profile, currentDoc, latestDoc] = await Promise.all([
-          tx.professionalProfile.findUnique({
-            where: { id: data.professionalProfileId },
-            select: { id: true, verificationStatus: true },
-          }),
-          tx.verificationDocument.findFirst({
-            where: {
-              professionalProfileId: data.professionalProfileId,
-              documentType: data.documentType,
-              isCurrent: true,
-            },
-          }),
-          tx.verificationDocument.findFirst({
-            where: {
-              professionalProfileId: data.professionalProfileId,
-              documentType: data.documentType,
-            },
-            orderBy: { version: 'desc' },
-          }),
-        ]);
+    try {
+      return await this.db.$transaction(
+        async (tx) => {
+          const [profile, currentDoc, latestDoc] = await Promise.all([
+            tx.professionalProfile.findUnique({
+              where: { id: data.professionalProfileId },
+              select: { id: true, verificationStatus: true },
+            }),
+            tx.verificationDocument.findFirst({
+              where: {
+                professionalProfileId: data.professionalProfileId,
+                documentType: data.documentType,
+                isCurrent: true,
+              },
+            }),
+            tx.verificationDocument.findFirst({
+              where: {
+                professionalProfileId: data.professionalProfileId,
+                documentType: data.documentType,
+              },
+              orderBy: { version: 'desc' },
+            }),
+          ]);
 
-        if (!profile) {
-          throw new NotFoundError('Professional profile not found');
-        }
+          if (!profile) {
+            throw new NotFoundError('Professional profile not found');
+          }
 
-        if (profile.verificationStatus === 'APPROVED') {
-          throw new ForbiddenError(
-            'Cannot upload or replace verification documents after verification is APPROVED',
-          );
-        }
+          if (profile.verificationStatus === 'APPROVED') {
+            throw new ForbiddenError(
+              'Cannot upload or replace verification documents after verification is APPROVED',
+            );
+          }
 
-        if (profile.verificationStatus === 'PENDING') {
-          throw new ConflictError(
-            'Cannot upload or replace verification documents while a submission is PENDING review',
-          );
-        }
+          if (profile.verificationStatus === 'PENDING') {
+            throw new ConflictError(
+              'Cannot upload or replace verification documents while a submission is PENDING review',
+            );
+          }
 
-        const nextVersion = Math.max(data.version, (latestDoc?.version ?? 0) + 1);
-        const now = new Date();
+          // Strict consistency guarantee: the DB row version MUST match the version
+          // encoded inside data.storageKey (never silently bump version out of sync).
+          const expectedNextVersion = (latestDoc?.version ?? 0) + 1;
+          if (expectedNextVersion !== data.version) {
+            throw new ConflictError(
+              'Concurrent verification document upload detected; please retry upload',
+            );
+          }
 
-        if (currentDoc) {
-          await tx.verificationDocument.update({
-            where: { id: currentDoc.id },
+          const now = new Date();
+
+          if (currentDoc) {
+            await tx.verificationDocument.update({
+              where: { id: currentDoc.id },
+              data: {
+                isCurrent: false,
+                replacedAt: now,
+              },
+            });
+          }
+
+          const created = await tx.verificationDocument.create({
             data: {
-              isCurrent: false,
-              replacedAt: now,
+              professionalProfileId: data.professionalProfileId,
+              uploadedByUserId: data.uploadedByUserId,
+              documentType: data.documentType,
+              version: data.version,
+              isCurrent: true,
+              storageKey: data.storageKey,
+              originalFileName: data.originalFileName,
+              mimeType: data.mimeType,
+              sizeBytes: data.sizeBytes,
+              checksumSha256: data.checksumSha256,
             },
           });
-        }
 
-        const created = await tx.verificationDocument.create({
-          data: {
-            professionalProfileId: data.professionalProfileId,
-            uploadedByUserId: data.uploadedByUserId,
-            documentType: data.documentType,
-            version: nextVersion,
-            isCurrent: true,
-            storageKey: data.storageKey,
-            originalFileName: data.originalFileName,
-            mimeType: data.mimeType,
-            sizeBytes: data.sizeBytes,
-            checksumSha256: data.checksumSha256,
-          },
-        });
-
-        return {
-          document: created,
-          previousVersion: currentDoc?.version ?? null,
-        };
-      },
-      {
-        maxWait: 10_000,
-        timeout: 20_000,
-      },
-    );
+          return {
+            document: created,
+            previousVersion: currentDoc?.version ?? null,
+          };
+        },
+        {
+          maxWait: 10_000,
+          timeout: 20_000,
+        },
+      );
+    } catch (err: unknown) {
+      if (
+        err instanceof ConflictError ||
+        err instanceof ForbiddenError ||
+        err instanceof NotFoundError
+      ) {
+        throw err;
+      }
+      if (isSerializationOrUniqueConflict(err)) {
+        throw new ConflictError(
+          'Concurrent verification document upload detected; please retry upload',
+        );
+      }
+      throw err;
+    }
   }
 
   async listDocumentsByProfessionalProfileId(

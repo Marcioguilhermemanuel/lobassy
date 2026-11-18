@@ -1,12 +1,13 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { env } from './config/env.js';
 import { MAX_BODY_SIZE_BYTES } from './config/constants.js';
+import { resolveFastifyTrustProxy, type FastifyTrustProxyConfig } from './config/trust-proxy.js';
 import { loggerOptions } from './infrastructure/logger/index.js';
 
 // Plugins
 import securityPlugin from './plugins/security.js';
 import corsPlugin from './plugins/cors.js';
-import rateLimitPlugin from './plugins/rate-limit.js';
+import rateLimitPlugin, { type RateLimitPluginOptions } from './plugins/rate-limit.js';
 import swaggerPlugin from './plugins/swagger.js';
 import authPlugin from './plugins/auth.js';
 import errorHandlerPlugin from './plugins/error-handler.js';
@@ -32,9 +33,14 @@ import { notificationRoutes } from './modules/notifications/presentation/notific
 
 export interface BuildAppOptions {
   swaggerEnabled?: boolean | undefined;
+  trustProxy?: FastifyTrustProxyConfig | undefined;
+  rateLimit?: RateLimitPluginOptions | undefined;
 }
 
 export async function buildApp(options?: BuildAppOptions): Promise<FastifyInstance> {
+  const trustProxy =
+    options?.trustProxy ?? resolveFastifyTrustProxy(env.TRUST_PROXY, env.TRUST_PROXY_HOPS);
+
   const app = Fastify({
     // Structured logging via Pino with secure redaction
     logger: loggerOptions,
@@ -50,9 +56,8 @@ export async function buildApp(options?: BuildAppOptions): Promise<FastifyInstan
       return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
     },
 
-    // Trust proxy headers when behind a reverse proxy.
-    // In production we trust the immediate reverse proxy.
-    trustProxy: env.NODE_ENV === 'production',
+    // Explicit proxy trust configuration (never wildcard `true` from NODE_ENV)
+    trustProxy,
 
     // Request body size limit
     bodyLimit: MAX_BODY_SIZE_BYTES,
@@ -80,7 +85,11 @@ export async function buildApp(options?: BuildAppOptions): Promise<FastifyInstan
 
   await app.register(securityPlugin);
   await app.register(corsPlugin);
-  await app.register(rateLimitPlugin);
+  if (options?.rateLimit) {
+    await app.register(rateLimitPlugin, options.rateLimit);
+  } else {
+    await app.register(rateLimitPlugin);
+  }
   await app.register(swaggerPlugin, { enabled: options?.swaggerEnabled });
   await app.register(authPlugin);
   await app.register(errorHandlerPlugin);

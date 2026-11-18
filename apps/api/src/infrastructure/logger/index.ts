@@ -26,17 +26,28 @@ const REDACTED_PATHS = [
   // Query / params sensitive tokens
   'req.query.token',
   'req.query.signature',
+  'req.query.sig',
+  'req.headers["x-amz-security-token"]',
   // Storage & signed URL fields
   'storageKey',
   'signedUrl',
   'accessUrl',
   'downloadUrl',
   'PRIVATE_STORAGE_SIGNING_SECRET',
+  'PRIVATE_STORAGE_S3_ACCESS_KEY_ID',
+  'PRIVATE_STORAGE_S3_SECRET_ACCESS_KEY',
+  'PRIVATE_STORAGE_S3_ENDPOINT',
+  'accessKeyId',
+  'secretAccessKey',
+  'sessionToken',
+  's3Endpoint',
   // Response — never log response bodies globally
   'res.body',
-  // Database URL from anywhere it may leak
+  // Database & Redis URLs from anywhere they may leak
   'DATABASE_URL',
   'databaseUrl',
+  'REDIS_URL',
+  'redisUrl',
 ];
 
 type LoggerConfig = Exclude<FastifyServerOptions['logger'], undefined | boolean>;

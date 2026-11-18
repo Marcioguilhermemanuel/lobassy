@@ -28,6 +28,24 @@ services:
       - lobasy_net
 
   # -------------------------------------------------------
+  # Redis — Local distributed rate-limiting store
+  # -------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: lobasy_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - lobasy_net
+
+  # -------------------------------------------------------
   # Lobasy Backend — Development mode with live reload
   # -------------------------------------------------------
   backend:
@@ -82,8 +100,12 @@ services:
       # ---------------------------------------------------------
       CORS_ORIGINS: "http://localhost:3000,http://localhost:5173"
       LOG_LEVEL: debug
+      TRUST_PROXY: "false"
       RATE_LIMIT_MAX: "1000"
       RATE_LIMIT_WINDOW: "60000"
+      RATE_LIMIT_STORE: redis
+      REDIS_URL: redis://redis:6379
+      RATE_LIMIT_FAILURE_POLICY: differentiated
       SWAGGER_ENABLED: "true"
 
       # ---------------------------------------------------------
@@ -102,6 +124,8 @@ services:
       - ./apps/api/prisma:/app/apps/api/prisma:ro
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3000/health/live || exit 1"]
@@ -139,6 +163,8 @@ services:
       - ./apps/api/prisma:/app/apps/api/prisma:ro
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     networks:
       - lobasy_net

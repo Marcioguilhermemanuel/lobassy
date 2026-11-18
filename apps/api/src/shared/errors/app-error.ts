@@ -18,6 +18,8 @@ export type ErrorCode =
   | 'APPOINTMENT_CONFLICT'
   | 'CALENDAR_BLOCK_CONFLICT'
   | 'OUTSIDE_AVAILABILITY_SCHEDULE'
+  | 'RATE_LIMIT_UNAVAILABLE'
+  | 'STORAGE_UNAVAILABLE'
   | 'INTERNAL_SERVER_ERROR';
 
 export interface ErrorDetail {
@@ -123,6 +125,20 @@ export class InternalServerError extends AppError {
   /** Internal errors are NOT operational — they represent bugs or infra failures */
   override isOperational(): boolean {
     return false;
+  }
+}
+
+/** 503 — Service or rate-limit backing store temporarily unavailable */
+export class ServiceUnavailableError extends AppError {
+  readonly statusCode = 503;
+  readonly code: ErrorCode;
+
+  constructor(
+    message = 'Service temporarily unavailable',
+    code: ErrorCode = 'RATE_LIMIT_UNAVAILABLE',
+  ) {
+    super(message);
+    this.code = code;
   }
 }
 

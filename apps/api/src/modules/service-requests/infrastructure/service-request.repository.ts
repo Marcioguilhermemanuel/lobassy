@@ -8,6 +8,7 @@ import {
   type UserRole,
 } from '@prisma/client';
 import { prisma } from '../../../infrastructure/database/prisma.js';
+import { env } from '../../../config/env.js';
 import { ConflictError, ForbiddenError, NotFoundError } from '../../../shared/errors/index.js';
 import { DEFAULT_TIMEZONE } from '../../offerings/domain/offering.types.js';
 import {
@@ -89,6 +90,36 @@ export interface ListAdminServiceRequestsFilter extends ListServiceRequestsFilte
 export interface PaginatedServiceRequestsResult {
   items: ServiceRequestWithRelations[];
   total: number;
+}
+
+export interface ExpireOverdueBatchResult {
+  acquiredCount: number;
+  expiredCount: number;
+  outboxEventsCreatedCount: number;
+}
+
+export interface ExpireOverdueRequestsParams {
+  now?: Date | undefined;
+  requestId?: string | undefined;
+  patientProfileId?: string | undefined;
+  professionalProfileId?: string | undefined;
+  batchSize?: number | undefined;
+  maxRequests?: number | undefined;
+  shouldContinue?: (() => boolean) | undefined;
+  onBatch?: ((batch: ExpireOverdueBatchResult) => void) | undefined;
+}
+
+interface RawOverdueCandidateRow {
+  id: string;
+  version: number;
+}
+
+interface RawExpiredReturningRow {
+  id: string;
+  version: number;
+  patient_user_id: string;
+  professional_user_id: string;
+  service_name: string;
 }
 
 const serviceRequestInclude = {
@@ -1011,149 +1042,288 @@ export class ServiceRequestRepository {
   }
 
   /**
-   * Idempotently expires overdue PENDING service requests whose expiresAt <= now.
-   * Each request is transitioned via Compare-And-Swap so concurrent accept/cancel
-   * operations or parallel sweeps never corrupt state or duplicate EXPIRED events.
+   * Counts currently overdue PENDING service requests (expiresAt <= now) for telemetry.
    */
-  async expireOverdueRequestsAtomic(params?: {
-    now?: Date | undefined;
-    requestId?: string | undefined;
-    patientProfileId?: string | undefined;
-    professionalProfileId?: string | undefined;
-  }): Promise<number> {
-    const now = params?.now ?? new Date();
-
-    const overdueCandidates = await this.db.serviceRequest.findMany({
+  async countOverduePending(now: Date = new Date()): Promise<number> {
+    return this.db.serviceRequest.count({
       where: {
         status: 'PENDING',
         expiresAt: {
           lte: now,
         },
-        ...(params?.requestId ? { id: params.requestId } : {}),
-        ...(params?.patientProfileId ? { patientProfileId: params.patientProfileId } : {}),
-        ...(params?.professionalProfileId
-          ? { professionalProfileId: params.professionalProfileId }
-          : {}),
-      },
-      select: {
-        id: true,
-        version: true,
-        patientUserId: true,
-        professionalUserId: true,
-        serviceName: true,
       },
     });
+  }
 
-    let expiredCount = 0;
-
-    for (const candidate of overdueCandidates) {
-      try {
-        const didExpire = await this.db.$transaction(
-          async (tx) => {
-            const res = await tx.serviceRequest.updateMany({
-              where: {
-                id: candidate.id,
-                status: 'PENDING',
-                version: candidate.version,
-                expiresAt: {
-                  lte: now,
-                },
-              },
-              data: {
-                status: 'EXPIRED',
-                version: { increment: 1 },
-                expiredAt: now,
-                updatedAt: now,
-              },
-            });
-
-            if (res.count === 0) {
-              return false;
-            }
-
-            const expEvent = await tx.serviceRequestEvent.create({
-              data: {
-                serviceRequestId: candidate.id,
-                previousStatus: 'PENDING',
-                newStatus: 'EXPIRED',
-                eventType: 'EXPIRED',
-                actorUserId: null,
-                actorType: 'SYSTEM',
-                reason: 'Service request expired after reaching TTL deadline',
-                createdAt: now,
-              },
-            });
-
-            if (candidate.patientUserId !== candidate.professionalUserId) {
-              const newVersion = candidate.version + 1;
-              await enqueueOutboxEventInTx(tx, {
-                eventType: 'SERVICE_REQUEST_EXPIRED',
-                aggregateType: 'SERVICE_REQUEST',
-                aggregateId: candidate.id,
-                recipientUserId: candidate.patientUserId,
-                category: 'BOOKING_CRITICAL',
-                schemaVersion: CURRENT_OUTBOX_SCHEMA_VERSION,
-                idempotencyKey: buildServiceRequestOutboxKey({
-                  serviceRequestId: candidate.id,
-                  serviceRequestEventId: expEvent.id,
-                  version: newVersion,
-                  recipientUserId: candidate.patientUserId,
-                  eventType: 'SERVICE_REQUEST_EXPIRED',
-                }),
-                payload: {
-                  schemaVersion: CURRENT_OUTBOX_SCHEMA_VERSION,
-                  serviceRequestId: candidate.id,
-                  serviceRequestEventId: expEvent.id,
-                  serviceName: candidate.serviceName,
-                  recipientRole: 'PATIENT',
-                },
-                now,
-              });
-
-              await enqueueOutboxEventInTx(tx, {
-                eventType: 'SERVICE_REQUEST_EXPIRED',
-                aggregateType: 'SERVICE_REQUEST',
-                aggregateId: candidate.id,
-                recipientUserId: candidate.professionalUserId,
-                category: 'EXPIRATION_NOTICES',
-                schemaVersion: CURRENT_OUTBOX_SCHEMA_VERSION,
-                idempotencyKey: buildServiceRequestOutboxKey({
-                  serviceRequestId: candidate.id,
-                  serviceRequestEventId: expEvent.id,
-                  version: newVersion,
-                  recipientUserId: candidate.professionalUserId,
-                  eventType: 'SERVICE_REQUEST_EXPIRED',
-                }),
-                payload: {
-                  schemaVersion: CURRENT_OUTBOX_SCHEMA_VERSION,
-                  serviceRequestId: candidate.id,
-                  serviceRequestEventId: expEvent.id,
-                  serviceName: candidate.serviceName,
-                  recipientRole: 'PROFESSIONAL',
-                },
-                now,
-              });
-            }
-
-            return true;
-          },
-          {
-            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-            maxWait: 5_000,
-            timeout: 10_000,
-          },
+  /**
+   * Acquires and atomically expires a single bounded batch of overdue PENDING service requests
+   * using PostgreSQL `FOR UPDATE SKIP LOCKED` on the `(status, expires_at)` index + CAS update.
+   * Appends `EXPIRED` domain events and idempotent `SERVICE_REQUEST_EXPIRED` OutboxEvents
+   * within the same atomic database transaction.
+   */
+  async expireOverdueRequestsBatch(params?: {
+    now?: Date | undefined;
+    batchSize?: number | undefined;
+    requestId?: string | undefined;
+    patientProfileId?: string | undefined;
+    professionalProfileId?: string | undefined;
+  }): Promise<ExpireOverdueBatchResult> {
+    const now = params?.now ?? new Date();
+    const safeBatchSize = params?.requestId
+      ? 1
+      : Math.max(
+          1,
+          Math.min(100, Math.floor(params?.batchSize ?? env.SERVICE_REQUEST_EXPIRATION_BATCH_SIZE)),
         );
 
-        if (didExpire) {
-          expiredCount += 1;
-        }
-      } catch {
-        // Ignore serialization conflict on a candidate if another concurrent transaction
-        // already transitioned or expired it.
-      }
+    const conditions = [`"status" = 'PENDING'`, `"expires_at" <= $1`];
+    const queryArgs: unknown[] = [now];
+    let nextParamIndex = 2;
+
+    if (params?.requestId) {
+      conditions.push(`"id" = $${nextParamIndex.toString()}::uuid`);
+      queryArgs.push(params.requestId);
+      nextParamIndex += 1;
+    }
+    if (params?.patientProfileId) {
+      conditions.push(`"patient_profile_id" = $${nextParamIndex.toString()}::uuid`);
+      queryArgs.push(params.patientProfileId);
+      nextParamIndex += 1;
+    }
+    if (params?.professionalProfileId) {
+      conditions.push(`"professional_profile_id" = $${nextParamIndex.toString()}::uuid`);
+      queryArgs.push(params.professionalProfileId);
+      nextParamIndex += 1;
     }
 
-    return expiredCount;
+    const limitParam = `$${nextParamIndex.toString()}`;
+    queryArgs.push(safeBatchSize);
+
+    const selectSql = `
+      SELECT "id", "version"
+      FROM "service_requests"
+      WHERE ${conditions.join('\n        AND ')}
+      ORDER BY "expires_at" ASC
+      FOR UPDATE SKIP LOCKED
+      LIMIT ${limitParam}
+    `;
+
+    return this.db.$transaction(
+      async (tx) => {
+        const lockedCandidates = await tx.$queryRawUnsafe<RawOverdueCandidateRow[]>(
+          selectSql,
+          ...queryArgs,
+        );
+
+        if (lockedCandidates.length === 0) {
+          return {
+            acquiredCount: 0,
+            expiredCount: 0,
+            outboxEventsCreatedCount: 0,
+          };
+        }
+
+        const candidateIds = lockedCandidates.map((c) => c.id);
+        const expectedVersions = lockedCandidates.map((c) => c.version);
+
+        const expiredRows = await tx.$queryRawUnsafe<RawExpiredReturningRow[]>(
+          `
+          UPDATE "service_requests" AS sr
+          SET "status" = 'EXPIRED',
+              "version" = sr."version" + 1,
+              "expired_at" = $1,
+              "updated_at" = $1
+          FROM (
+            SELECT UNNEST($2::uuid[]) AS "id", UNNEST($3::int[]) AS "expected_version"
+          ) AS c
+          WHERE sr."id" = c."id"
+            AND sr."status" = 'PENDING'
+            AND sr."version" = c."expected_version"
+            AND sr."expires_at" <= $1
+          RETURNING
+            sr."id",
+            sr."version",
+            sr."patient_user_id",
+            sr."professional_user_id",
+            sr."service_name"
+          `,
+          now,
+          candidateIds,
+          expectedVersions,
+        );
+
+        if (expiredRows.length === 0) {
+          return {
+            acquiredCount: lockedCandidates.length,
+            expiredCount: 0,
+            outboxEventsCreatedCount: 0,
+          };
+        }
+
+        const createdEvents = await tx.serviceRequestEvent.createManyAndReturn({
+          data: expiredRows.map((row) => ({
+            serviceRequestId: row.id,
+            previousStatus: 'PENDING' as const,
+            newStatus: 'EXPIRED' as const,
+            eventType: 'EXPIRED' as const,
+            actorUserId: null,
+            actorType: 'SYSTEM' as const,
+            reason: 'Service request expired after reaching TTL deadline',
+            createdAt: now,
+          })),
+          select: {
+            id: true,
+            serviceRequestId: true,
+          },
+        });
+
+        const eventIdByRequestId = new Map<string, string>();
+        for (const ev of createdEvents) {
+          eventIdByRequestId.set(ev.serviceRequestId, ev.id);
+        }
+
+        const outboxRows: Prisma.OutboxEventCreateManyInput[] = [];
+        for (const row of expiredRows) {
+          if (row.patient_user_id === row.professional_user_id) {
+            continue;
+          }
+          const serviceRequestEventId = eventIdByRequestId.get(row.id);
+          if (!serviceRequestEventId) {
+            continue;
+          }
+
+          outboxRows.push({
+            eventType: 'SERVICE_REQUEST_EXPIRED',
+            aggregateType: 'SERVICE_REQUEST',
+            aggregateId: row.id,
+            recipientUserId: row.patient_user_id,
+            category: 'BOOKING_CRITICAL',
+            channel: 'IN_APP',
+            schemaVersion: CURRENT_OUTBOX_SCHEMA_VERSION,
+            idempotencyKey: buildServiceRequestOutboxKey({
+              serviceRequestId: row.id,
+              serviceRequestEventId,
+              version: row.version,
+              recipientUserId: row.patient_user_id,
+              eventType: 'SERVICE_REQUEST_EXPIRED',
+            }),
+            payload: {
+              schemaVersion: CURRENT_OUTBOX_SCHEMA_VERSION,
+              serviceRequestId: row.id,
+              serviceRequestEventId,
+              serviceName: row.service_name,
+              recipientRole: 'PATIENT',
+            },
+            status: 'PENDING',
+            attempts: 0,
+            maxAttempts: env.OUTBOX_MAX_ATTEMPTS,
+            availableAt: now,
+            createdAt: now,
+            updatedAt: now,
+          });
+
+          outboxRows.push({
+            eventType: 'SERVICE_REQUEST_EXPIRED',
+            aggregateType: 'SERVICE_REQUEST',
+            aggregateId: row.id,
+            recipientUserId: row.professional_user_id,
+            category: 'EXPIRATION_NOTICES',
+            channel: 'IN_APP',
+            schemaVersion: CURRENT_OUTBOX_SCHEMA_VERSION,
+            idempotencyKey: buildServiceRequestOutboxKey({
+              serviceRequestId: row.id,
+              serviceRequestEventId,
+              version: row.version,
+              recipientUserId: row.professional_user_id,
+              eventType: 'SERVICE_REQUEST_EXPIRED',
+            }),
+            payload: {
+              schemaVersion: CURRENT_OUTBOX_SCHEMA_VERSION,
+              serviceRequestId: row.id,
+              serviceRequestEventId,
+              serviceName: row.service_name,
+              recipientRole: 'PROFESSIONAL',
+            },
+            status: 'PENDING',
+            attempts: 0,
+            maxAttempts: env.OUTBOX_MAX_ATTEMPTS,
+            availableAt: now,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+
+        let outboxEventsCreatedCount = 0;
+        if (outboxRows.length > 0) {
+          const outboxInsert = await tx.outboxEvent.createMany({
+            data: outboxRows,
+            skipDuplicates: true,
+          });
+          outboxEventsCreatedCount = outboxInsert.count;
+        }
+
+        return {
+          acquiredCount: lockedCandidates.length,
+          expiredCount: expiredRows.length,
+          outboxEventsCreatedCount,
+        };
+      },
+      {
+        maxWait: 10_000,
+        timeout: 20_000,
+      },
+    );
+  }
+
+  /**
+   * Idempotently expires overdue PENDING service requests whose expiresAt <= now
+   * using bounded batches (`FOR UPDATE SKIP LOCKED` + CAS) up to `maxRequests`.
+   * Reused both by opportunistic HTTP flows (scoped) and the periodic worker scheduler (global).
+   */
+  async expireOverdueRequestsAtomic(params?: ExpireOverdueRequestsParams): Promise<number> {
+    const now = params?.now ?? new Date();
+    const configuredBatchSize = Math.max(
+      1,
+      Math.min(100, Math.floor(params?.batchSize ?? env.SERVICE_REQUEST_EXPIRATION_BATCH_SIZE)),
+    );
+    const maxRequests = params?.requestId
+      ? 1
+      : Math.max(
+          1,
+          Math.min(
+            1_000,
+            Math.floor(params?.maxRequests ?? env.SERVICE_REQUEST_EXPIRATION_MAX_PER_CYCLE),
+          ),
+        );
+
+    let remainingBudget = maxRequests;
+    let totalExpired = 0;
+
+    while (remainingBudget > 0) {
+      if (params?.shouldContinue && !params.shouldContinue()) {
+        break;
+      }
+
+      const currentLimit = Math.min(configuredBatchSize, remainingBudget);
+      const batch = await this.expireOverdueRequestsBatch({
+        now,
+        batchSize: currentLimit,
+        requestId: params?.requestId,
+        patientProfileId: params?.patientProfileId,
+        professionalProfileId: params?.professionalProfileId,
+      });
+
+      params?.onBatch?.(batch);
+      totalExpired += batch.expiredCount;
+
+      if (batch.acquiredCount === 0 || batch.acquiredCount < currentLimit) {
+        break;
+      }
+
+      remainingBudget -= batch.acquiredCount;
+    }
+
+    return totalExpired;
   }
 
   async listByPatientProfile(

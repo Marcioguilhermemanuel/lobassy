@@ -307,6 +307,12 @@ describe('GAP-P0-04 Worker Lifecycle, Graceful Shutdown & Production Pipeline In
       DATABASE_URL: 'postgresql://user:pass@db.example:5432/lobasy_prod',
       JWT_SECRET: 'production-jwt-secret-over-thirty-two-chars!',
       PRIVATE_STORAGE_SIGNING_SECRET: 'production-storage-secret-over-thirty-two-chars!',
+      PRIVATE_STORAGE_PROVIDER: 's3',
+      PRIVATE_STORAGE_S3_BUCKET: 'lobasy-kyc-prod',
+      PRIVATE_STORAGE_S3_REGION: 'auto',
+      PRIVATE_STORAGE_S3_ENDPOINT: 'https://account123.r2.cloudflarestorage.com',
+      PRIVATE_STORAGE_S3_ACCESS_KEY_ID: 'r2-access-key',
+      PRIVATE_STORAGE_S3_SECRET_ACCESS_KEY: 'r2-secret-key',
     });
     // API replicas must default embedded worker to false when dedicated worker service runs
     expect(prodEnv.OUTBOX_EMBEDDED_WORKER_ENABLED).toBe(false);
@@ -345,5 +351,65 @@ describe('GAP-P0-04 Worker Lifecycle, Graceful Shutdown & Production Pipeline In
     expect(ciYml).toContain('pnpm db:migrate:prod');
     expect(ciYml).toContain('dist/worker.js');
     expect(ciYml).toContain('dist/server.js');
+  });
+
+  it('includes serviceRequestExpiration telemetry in --metrics JSON output when exposed by runner', async () => {
+    const { logger } = createCapturingLogger();
+    const written: string[] = [];
+    const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      written.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+      return true;
+    });
+
+    try {
+      const handle = await startWorkerCli({
+        argv: ['--metrics'],
+        logger,
+        connectDb: vi.fn().mockResolvedValue(undefined),
+        disconnectDb: vi.fn().mockResolvedValue(undefined),
+        createRunner: () => ({
+          getWorkerId: () => 'w-exp-metrics',
+          getMetrics: vi.fn().mockResolvedValue({
+            pendingCount: 0,
+            processingCount: 0,
+            processedCount: 2,
+            deadCount: 0,
+            oldestPendingAgeSeconds: null,
+            averageAttemptsProcessed: 1,
+          }),
+          getExpirationMetrics: () => ({
+            enabled: true,
+            intervalMs: 60_000,
+            batchSize: 25,
+            maxPerCycle: 100,
+            totalCyclesRun: 3,
+            totalFailedCycles: 0,
+            totalExpiredCount: 5,
+            isCycleInFlight: false,
+            lastRunStartedAt: '2026-11-17T12:00:00.000Z',
+            lastRunFinishedAt: '2026-11-17T12:00:01.000Z',
+            lastCycleExpiredCount: 2,
+            lastCycleHitLimit: false,
+          }),
+          countOverduePendingRequests: vi.fn().mockResolvedValue(4),
+          runOnce: vi.fn(),
+          drainAvailableBatches: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn().mockResolvedValue({ timedOut: false }),
+        }),
+        registerSignalHandlers: false,
+      });
+
+      expect(handle?.mode).toBe('metrics');
+      const parsed = JSON.parse(written.join('')) as {
+        workerId: string;
+        serviceRequestExpiration: { totalExpiredCount: number; overduePendingCount: number };
+      };
+      expect(parsed.workerId).toBe('w-exp-metrics');
+      expect(parsed.serviceRequestExpiration.totalExpiredCount).toBe(5);
+      expect(parsed.serviceRequestExpiration.overduePendingCount).toBe(4);
+    } finally {
+      stdoutSpy.mockRestore();
+    }
   });
 });

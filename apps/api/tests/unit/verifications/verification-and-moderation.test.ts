@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -8,8 +9,10 @@ import {
   LocalPrivateStorageProvider,
   MAX_DOCUMENT_SIZE_BYTES,
   signedDocumentAccessService,
+  StorageProviderError,
   validateAndInspectDocumentFile,
 } from '../../../src/infrastructure/storage/index.js';
+import { InternalServerError, ServiceUnavailableError } from '../../../src/shared/errors/index.js';
 import { VerificationUseCases } from '../../../src/modules/verifications/application/verification.use-cases.js';
 import { verificationRepository } from '../../../src/modules/verifications/infrastructure/verification.repository.js';
 import { profileRepository } from '../../../src/modules/profiles/infrastructure/profile.repository.js';
@@ -359,6 +362,160 @@ describe('Phase 03.2 — Unit Tests: File Validation, Private Storage, Compensat
       // Compensation deleted the failed v2 upload, while v1 remains intact in storage!
       expect(inMemoryPrivateStorage.size()).toBe(1);
       expect(await inMemoryPrivateStorage.exists(v1Key)).toBe(true);
+    });
+
+    it('maps transient storage errors to 503 ServiceUnavailableError and configuration errors to 500 InternalServerError', async () => {
+      vi.spyOn(profileRepository, 'findProfessionalProfileByUserId').mockResolvedValue(mockProfile);
+      vi.spyOn(verificationRepository, 'getNextDocumentVersionNumber').mockResolvedValue(1);
+
+      const timeoutUseCases = new VerificationUseCases({
+        putObject: vi
+          .fn()
+          .mockRejectedValue(
+            new StorageProviderError('TIMEOUT', 'Timed out hitting [REDACTED_ENDPOINT]'),
+          ),
+        getObject: vi.fn(),
+        deleteObject: vi.fn(),
+        exists: vi.fn(),
+      });
+
+      await expect(
+        timeoutUseCases.uploadOrReplaceDocument({
+          userId: mockProfile.userId,
+          documentType: 'IDENTITY_CARD',
+          fileName: 'bi.pdf',
+          mimeType: 'application/pdf',
+          content: VALID_PDF_BYTES,
+        }),
+      ).rejects.toSatisfy((err: unknown) => {
+        return err instanceof ServiceUnavailableError;
+      });
+
+      const configUseCases = new VerificationUseCases({
+        putObject: vi
+          .fn()
+          .mockRejectedValue(new StorageProviderError('CONFIGURATION', 'InvalidBucketName')),
+        getObject: vi.fn(),
+        deleteObject: vi.fn(),
+        exists: vi.fn(),
+      });
+
+      await expect(
+        configUseCases.uploadOrReplaceDocument({
+          userId: mockProfile.userId,
+          documentType: 'IDENTITY_CARD',
+          fileName: 'bi.pdf',
+          mimeType: 'application/pdf',
+          content: VALID_PDF_BYTES,
+        }),
+      ).rejects.toSatisfy((err: unknown) => {
+        return err instanceof InternalServerError;
+      });
+    });
+
+    it('emits sanitized structured log when compensatory deleteObject also fails without leaking storageKey', async () => {
+      vi.spyOn(profileRepository, 'findProfessionalProfileByUserId').mockResolvedValue(mockProfile);
+      vi.spyOn(verificationRepository, 'getNextDocumentVersionNumber').mockResolvedValue(1);
+      vi.spyOn(verificationRepository, 'saveNewDocumentVersion').mockRejectedValue(
+        new Error('DB commit failed'),
+      );
+
+      const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      const useCases = new VerificationUseCases({
+        putObject: vi.fn().mockResolvedValue(undefined),
+        getObject: vi.fn(),
+        deleteObject: vi
+          .fn()
+          .mockRejectedValue(
+            new StorageProviderError('UNAVAILABLE', 'Delete failed at [REDACTED_ENDPOINT]'),
+          ),
+        exists: vi.fn(),
+      });
+
+      await expect(
+        useCases.uploadOrReplaceDocument({
+          userId: mockProfile.userId,
+          documentType: 'IDENTITY_CARD',
+          fileName: 'bi.pdf',
+          mimeType: 'application/pdf',
+          content: VALID_PDF_BYTES,
+        }),
+      ).rejects.toThrow(/DB commit failed/);
+
+      const stderrText = stderrSpy.mock.calls.map((c) => String(c[0])).join('');
+      expect(stderrText).toContain('STORAGE_ORPHAN_COMPENSATION_FAILED');
+      expect(stderrText).not.toContain('private/verification/');
+      stderrSpy.mockRestore();
+    });
+
+    it('rejects corrupted storage content when SHA-256 over real bytes mismatches PostgreSQL checksum', async () => {
+      const docId = '00000000-0000-4000-8000-000000000777';
+      const adminId = '00000000-0000-4000-8000-000000000888';
+      const expectedChecksum = crypto.createHash('sha256').update(VALID_PDF_BYTES).digest('hex');
+      const tamperedBytes = Buffer.from('%PDF-1.7\nTAMPERED_BYTES', 'utf-8');
+
+      vi.spyOn(verificationRepository, 'findDocumentById').mockResolvedValue({
+        id: docId,
+        professionalProfileId: mockProfile.id,
+        documentType: 'IDENTITY_CARD',
+        version: 1,
+        isCurrent: true,
+        storageKey: 'private/verification/prof-10/identity_card/v1-tampered.pdf',
+        originalFileName: 'bi.pdf',
+        mimeType: 'application/pdf',
+        sizeBytes: VALID_PDF_BYTES.byteLength,
+        checksumSha256: expectedChecksum,
+        uploadedByUserId: mockProfile.userId,
+        replacedAt: null,
+        createdAt: new Date(),
+      });
+
+      const auditSpy = vi.spyOn(auditService, 'record').mockResolvedValue(undefined);
+      const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+      const grant = signedDocumentAccessService.createGrant({
+        documentId: docId,
+        actorAdminId: adminId,
+        mode: 'download',
+        ttlSeconds: 120,
+      });
+      const url = new URL(grant.temporaryAccessPath, 'http://localhost');
+
+      const useCases = new VerificationUseCases({
+        putObject: vi.fn(),
+        // Even if provider metadata claims the expected checksum, actual bytes are tampered!
+        getObject: vi.fn().mockResolvedValue({
+          content: tamperedBytes,
+          mimeType: 'application/pdf',
+          sizeBytes: tamperedBytes.byteLength,
+          checksumSha256: expectedChecksum,
+          createdAt: new Date(),
+        }),
+        deleteObject: vi.fn(),
+        exists: vi.fn(),
+      });
+
+      await expect(
+        useCases.accessAdminDocumentContent({
+          adminUserId: adminId,
+          documentId: docId,
+          mode: 'download',
+          expiresEpochMs: Number(url.searchParams.get('expires')),
+          signature: url.searchParams.get('sig') ?? '',
+        }),
+      ).rejects.toThrow(/Verification document integrity check failed/);
+
+      expect(auditSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: 'VERIFICATION_DOCUMENT_INTEGRITY_FAILED',
+          entityId: docId,
+        }),
+      );
+      const stderrText = stderrSpy.mock.calls.map((c) => String(c[0])).join('');
+      expect(stderrText).toContain('STORAGE_INTEGRITY_MISMATCH');
+      expect(stderrText).not.toContain('TAMPERED_BYTES');
+      expect(stderrText).not.toContain('private/verification/');
+      stderrSpy.mockRestore();
     });
   });
 

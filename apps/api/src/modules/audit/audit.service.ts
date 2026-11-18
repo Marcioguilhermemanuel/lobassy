@@ -86,6 +86,10 @@ export class AuditService {
       'filecontent',
       'rawcontent',
       'signature',
+      'sig',
+      'accesskeyid',
+      'secretaccesskey',
+      's3endpoint',
       'patientnotes',
       'addressreference',
     ]);

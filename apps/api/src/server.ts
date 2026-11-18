@@ -1,6 +1,7 @@
 import { buildApp } from './app.js';
 import { env } from './config/env.js';
 import { connectDatabase, disconnectDatabase } from './infrastructure/database/prisma.js';
+import { privateStorageLifecycle } from './infrastructure/storage/index.js';
 import { outboxWorkerRunner } from './modules/notifications/application/outbox-worker.js';
 
 // ---------------------------------------------------------------------------
@@ -29,6 +30,9 @@ async function start(): Promise<void> {
     process.exit(1);
   }
 
+  // Controlled one-time storage check (never blocks API startup or polls on /health/ready)
+  await privateStorageLifecycle.probeConnectivity(app.log);
+
   // -------------------------------------------------------------------------
   // Graceful shutdown
   // -------------------------------------------------------------------------
@@ -38,6 +42,7 @@ async function start(): Promise<void> {
     try {
       await outboxWorkerRunner.stop();
       await app.close();
+      await privateStorageLifecycle.shutdown(app.log);
       await disconnectDatabase();
       app.log.info('Server closed gracefully');
       process.exit(0);
