@@ -37,6 +37,7 @@ services:
       target: deps   # Use deps stage in dev to have access to source
     container_name: lobasy_backend
     restart: unless-stopped
+    working_dir: /app/apps/api
     # In development, override the CMD to run tsx watch
     command: ["node_modules/.bin/tsx", "watch", "src/server.ts"]
     environment:
@@ -97,8 +98,8 @@ services:
       - "3000:3000"
     volumes:
       # Mount source for live reload — only for development
-      - ./src:/app/src:ro
-      - ./prisma:/app/prisma:ro
+      - ./apps/api/src:/app/apps/api/src:ro
+      - ./apps/api/prisma:/app/apps/api/prisma:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -121,6 +122,7 @@ services:
       target: deps
     container_name: lobasy_worker
     restart: unless-stopped
+    working_dir: /app/apps/api
     command: ["node_modules/.bin/tsx", "src/worker.ts"]
     environment:
       NODE_ENV: development
@@ -133,8 +135,8 @@ services:
       OUTBOX_LEASE_MS: "60000"
       OUTBOX_MAX_ATTEMPTS: "5"
     volumes:
-      - ./src:/app/src:ro
-      - ./prisma:/app/prisma:ro
+      - ./apps/api/src:/app/apps/api/src:ro
+      - ./apps/api/prisma:/app/apps/api/prisma:ro
     depends_on:
       postgres:
         condition: service_healthy

@@ -311,13 +311,14 @@ describe('GAP-P0-04 Worker Lifecycle, Graceful Shutdown & Production Pipeline In
     // API replicas must default embedded worker to false when dedicated worker service runs
     expect(prodEnv.OUTBOX_EMBEDDED_WORKER_ENABLED).toBe(false);
 
-    const rootDir = path.resolve(import.meta.dirname, '../../..');
-    const dockerfile = fs.readFileSync(path.join(rootDir, 'Dockerfile'), 'utf-8');
-    const composeProd = fs.readFileSync(path.join(rootDir, 'docker-compose.prod.yml'), 'utf-8');
-    const pkgJson = fs.readFileSync(path.join(rootDir, 'package.json'), 'utf-8');
-    const serverSrc = fs.readFileSync(path.join(rootDir, 'src/server.ts'), 'utf-8');
-    const workerSrc = fs.readFileSync(path.join(rootDir, 'src/worker.ts'), 'utf-8');
-    const ciYml = fs.readFileSync(path.join(rootDir, '.github/workflows/ci.yml'), 'utf-8');
+    const apiRoot = path.resolve(import.meta.dirname, '../../..');
+    const repoRoot = path.resolve(apiRoot, '../..');
+    const dockerfile = fs.readFileSync(path.join(repoRoot, 'Dockerfile'), 'utf-8');
+    const composeProd = fs.readFileSync(path.join(repoRoot, 'docker-compose.prod.yml'), 'utf-8');
+    const pkgJson = fs.readFileSync(path.join(apiRoot, 'package.json'), 'utf-8');
+    const serverSrc = fs.readFileSync(path.join(apiRoot, 'src/server.ts'), 'utf-8');
+    const workerSrc = fs.readFileSync(path.join(apiRoot, 'src/worker.ts'), 'utf-8');
+    const ciYml = fs.readFileSync(path.join(repoRoot, '.github/workflows/ci.yml'), 'utf-8');
 
     // Dockerfile separates migrator stage from minimal prod runner carrying dist/worker.js + dist/server.js
     expect(dockerfile).toContain('FROM deps AS migrator');

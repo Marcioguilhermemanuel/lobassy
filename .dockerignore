@@ -1,6 +1,9 @@
 node_modules/
+**/node_modules/
 dist/
+apps/api/dist/
 coverage/
+apps/api/coverage/
 .git/
 .gitignore
 *.md
@@ -12,6 +15,7 @@ docker/
 .vscode/
 .idea/
 tests/
+apps/api/tests/
 *.test.ts
 *.spec.ts
 pnpm-debug.log*

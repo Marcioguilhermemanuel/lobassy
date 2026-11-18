@@ -78,14 +78,14 @@ jobs:
 
       - name: Run local integration tests
         # Runs all integration tests except remote NeonDB tests (which require live Neon credentials)
-        run: pnpm vitest run tests/integration --exclude "tests/integration/auth-neon.test.ts"
+        run: pnpm --filter @lobasy/api exec vitest run tests/integration --exclude "tests/integration/auth-neon.test.ts"
 
       - name: Build production bundle
         run: pnpm build
 
       - name: Verify production artifacts and worker CLI metrics smoke check
         run: |
-          test -f dist/server.js
-          test -f dist/worker.js
-          test -f dist/bootstrap-admin.js
-          node dist/worker.js --metrics
+          test -f apps/api/dist/server.js
+          test -f apps/api/dist/worker.js
+          test -f apps/api/dist/bootstrap-admin.js
+          node apps/api/dist/worker.js --metrics
