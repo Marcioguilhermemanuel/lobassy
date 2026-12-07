@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+
+<html class="h-full" lang="pt-AO"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/><meta content="mobile_tab" name="shell-type"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@100..900&display=swap" rel="stylesheet"/><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { colors: { "on-tertiary-fixed-variant": "#643f00", "on-secondary": "#ffffff", "secondary": "#516600", "surface-tint": "#5f5e64", "tertiary-container": "#2a1800", "on-background": "#1d1c15", "on-primary-fixed-variant": "#47464c", "inverse-primary": "#c8c5cc", "on-tertiary-container": "#af792a", "on-primary": "#ffffff", "background": "#fef9ee", "on-surface": "#1d1c15", "on-secondary-fixed": "#161e00", "inverse-on-surface": "#f5f0e5", "secondary-container": "#c8f23b", "on-primary-fixed": "#1b1b20", "surface-dim": "#dedacf", "tertiary-fixed": "#ffddb5", "surface-bright": "#fef9ee", "primary-fixed-dim": "#c8c5cc", "on-secondary-container": "#566c00", "on-error-container": "#93000a", "secondary-fixed": "#c8f23b", "on-error": "#ffffff", "primary-container": "#1b1b20", "surface-container-lowest": "#ffffff", "surface-container-high": "#ede8dd", "surface-container": "#f2ede3", "surface-container-highest": "#e7e2d7", "error": "#ba1a1a", "on-primary-container": "#848389", "secondary-fixed-dim": "#add518", "tertiary": "#000000", "primary-fixed": "#e4e1e9", "outline-variant": "#c8c5cb", "on-secondary-fixed-variant": "#3c4d00", "on-tertiary": "#ffffff", "on-surface-variant": "#47464b", "tertiary-fixed-dim": "#fabb65", "error-container": "#ffdad6", "primary": "#000000", "surface": "#fef9ee", "surface-variant": "#e7e2d7", "on-tertiary-fixed": "#2a1800", "surface-container-low": "#f8f3e8", "outline": "#78767b", "inverse-surface": "#323029" }, borderRadius: { "DEFAULT": "1rem", "lg": "2rem", "xl": "3rem", "full": "9999px" }, spacing: { "space-xs": "0.25rem", "space-md": "1rem", "margin": "1.25rem", "space-sm": "0.5rem", "space-lg": "1.5rem", "space-xl": "2rem", "gutter": "1rem" }, fontFamily: { "label-md": ["Plus Jakarta Sans"], "price-display": ["Plus Jakarta Sans"], "headline-sm": ["Plus Jakarta Sans"], "headline-xl": ["Plus Jakarta Sans"], "body-md": ["Plus Jakarta Sans"], "headline-lg": ["Plus Jakarta Sans"], "body-sm": ["Plus Jakarta Sans"], "label-sm": ["Plus Jakarta Sans"], "body-lg": ["Plus Jakarta Sans"], "headline-xl-mobile": ["Plus Jakarta Sans"], "headline-md": ["Plus Jakarta Sans"], "label-lg": ["Plus Jakarta Sans"] }, fontSize: { "label-md": ["13px", { "lineHeight": "18px", "letterSpacing": "0.01em", "fontWeight": "600" }], "price-display": ["20px", { "lineHeight": "24px", "letterSpacing": "-0.02em", "fontWeight": "800" }], "headline-sm": ["18px", { "lineHeight": "24px", "letterSpacing": "-0.01em", "fontWeight": "600" }], "headline-xl": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.03em", "fontWeight": "800" }], "body-md": ["14px", { "lineHeight": "20px", "letterSpacing": "0em", "fontWeight": "400" }], "headline-lg": ["24px", { "lineHeight": "30px", "letterSpacing": "-0.02em", "fontWeight": "700" }], "body-sm": ["12px", { "lineHeight": "16px", "letterSpacing": "0.01em", "fontWeight": "400" }], "label-sm": ["11px", { "lineHeight": "14px", "letterSpacing": "0.04em", "fontWeight": "700" }], "body-lg": ["16px", { "lineHeight": "24px", "letterSpacing": "-0.01em", "fontWeight": "500" }], "headline-xl-mobile": ["26px", { "lineHeight": "32px", "letterSpacing": "-0.02em", "fontWeight": "800" }], "headline-md": ["20px", { "lineHeight": "26px", "letterSpacing": "-0.01em", "fontWeight": "700" }], "label-lg": ["15px", { "lineHeight": "20px", "letterSpacing": "-0.01em", "fontWeight": "700" }] } } } }</script><style>@layer base{html,body{width:100%;margin:0;padding:0;}body{overscroll-behavior:none;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}.material-symbols-outlined{font-variation-settings:'FILL' 0,'wght' 400,'GRAD' 0,'opsz' 24;}</style><style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head><body class="bg-surface font-body-md text-on-surface flex flex-col min-h-full antialiased selection:bg-secondary-container"><header class="fixed top-0 w-full z-50 pt-safe bg-surface/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.03)]"><div class="h-6 px-5 flex items-center justify-between text-on-surface"><span class="font-label-sm text-label-sm font-semibold tracking-normal">09:41</span><div class="flex items-center gap-1.5"><span class="material-symbols-outlined text-[16px]">wifi</span><span class="material-symbols-outlined text-[16px]">signal_cellular_alt</span><span class="material-symbols-outlined text-[18px]">battery_full</span></div></div><div class="h-16 px-margin flex items-center justify-between gap-space-md"><div class="flex items-center gap-space-sm"><div class="flex flex-col"><span class="font-headline-md text-headline-md tracking-tight text-primary leading-none">Lobasy</span><div class="flex items-center gap-1 mt-0.5 text-on-surface-variant"><span class="material-symbols-outlined text-[14px]">location_on</span><span class="font-body-sm text-body-sm text-on-surface-variant font-medium">Luanda • Ingombota</span></div></div></div><div class="flex items-center gap-space-sm"><h1 class="hidden">Início</h1><img alt="Profile" class="w-8 h-8 rounded-full object-cover ring-2 ring-surface-container-highest" src="https://lh3.googleusercontent.com/aida/ALJJyrBQZg-4HIGzmQzGiy8g8n1SGsJ68ijAVc8ExVdM0Px0AWiExLyiNddhxfk8yf4g5yDobpfZnEZWhxxaPui2JzqCPDCfwSniOdlCNXETEzdX_FuxblqOcSqcIi5XmMmrBu30ohGw2XCgN2kg5NniobAOs5slqtsAbD16b-5ZKE-N6EFZoE8TZ7cpCFL1lba_F5PNNhFDWXmZLMXAFgh89jascSMRO5GNbYO4FldfKdMD"/></div></div></header><main class="flex flex-col relative w-full pt-[88px] pb-28 bg-surface min-h-screen"><div class="flex flex-col w-full">
+<!-- Greeting & Daily State Prompt -->
+<section class="px-margin pt-2 pb-space-md">
+<div class="flex items-center justify-between mb-1">
+<div class="flex items-center gap-1.5 bg-surface-container-high px-3 py-1 rounded-full">
+<span class="w-2 h-2 rounded-full bg-secondary-fixed animate-pulse"></span>
+<span class="font-label-sm text-label-sm text-on-surface-variant font-medium">Luanda em dia fresco • 27°C</span>
+</div>
+<button aria-label="Notificações" class="w-8 h-8 rounded-full bg-surface-container flex items-center justify-center text-on-surface hover:bg-surface-container-high transition-colors">
+<span class="material-symbols-outlined text-[18px]">notifications</span>
+</button>
+</div>
+<h2 class="font-headline-xl-mobile text-headline-xl-mobile text-primary tracking-tight mt-2">
+      Olá, Kianda ✨
+    </h2>
+<p class="font-body-md text-body-md text-on-surface-variant mt-1 leading-snug">
+      Como te sentes hoje? Cuida de ti em Luanda.
+    </p>
+<!-- Interactive Mood Pill Bar (Delight micro-interaction) -->
+<div class="flex gap-2 mt-4 overflow-x-auto no-scrollbar py-0.5">
+<button class="mood-btn flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container hover:bg-surface-container-highest transition-all duration-200 shrink-0" data-mood="tranquilo">
+<span class="text-sm">🌿</span>
+<span class="font-label-md text-label-md text-on-surface">Com energia</span>
+</button>
+<button class="mood-btn flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container hover:bg-surface-container-highest transition-all duration-200 shrink-0" data-mood="dor">
+<span class="text-sm">🩹</span>
+<span class="font-label-md text-label-md text-on-surface">Preciso de alívio</span>
+</button>
+<button class="mood-btn flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container hover:bg-surface-container-highest transition-all duration-200 shrink-0" data-mood="familia">
+<span class="text-sm">☀️</span>
+<span class="font-label-md text-label-md text-on-surface">Apoio para a mãe</span>
+</button>
+</div>
+</section>
+<!-- Search Pill Anchor -->
+<section class="px-margin mb-space-lg">
+<div class="w-full bg-surface-container-lowest rounded-full p-2 pl-4 flex items-center justify-between shadow-sm transition-shadow focus-within:shadow-md">
+<div class="flex items-center gap-3 flex-1 min-w-0">
+<span class="material-symbols-outlined text-primary text-[22px] shrink-0">search</span>
+<input class="w-full bg-transparent font-body-md text-body-md text-primary placeholder:text-on-surface-variant outline-none" placeholder="Procurar enfermeiro, fisio, psicólogo..." type="text"/>
+</div>
+<button aria-label="Filtros avançados" class="w-10 h-10 rounded-full bg-surface-container-high flex items-center justify-center text-primary shrink-0 hover:bg-surface-container-highest transition-colors">
+<span class="material-symbols-outlined text-[18px]">tune</span>
+</button>
+</div>
+</section>
+<!-- Editorial Bento Categories -->
+<section class="px-margin mb-space-xl">
+<div class="flex items-baseline justify-between mb-space-sm">
+<div>
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider block">Categorias de Cuidado</span>
+<h3 class="font-headline-sm text-headline-sm text-primary tracking-tight">O que o teu corpo pede?</h3>
+</div>
+<a class="font-label-md text-label-md text-primary hover:opacity-70 transition-opacity" href="#">Ver todas</a>
+</div>
+<!-- Asymmetric Bento Grid -->
+<div class="grid grid-cols-2 gap-3 mt-3">
+<!-- 1. Fisioterapia (Sky Tint) -->
+<div class="bg-[#A9C8F5] p-4 rounded-lg flex flex-col justify-between h-44 text-[#111116] shadow-sm relative overflow-hidden group cursor-pointer">
+<div class="flex items-center justify-between">
+<div class="w-10 h-10 rounded-full bg-surface-container-lowest/80 backdrop-blur-sm flex items-center justify-center">
+<span class="material-symbols-outlined text-[20px] text-primary">accessibility_new</span>
+</div>
+<span class="font-label-sm text-label-sm bg-surface-container-lowest/60 px-2 py-0.5 rounded-full font-semibold">Em alta</span>
+</div>
+<div class="relative z-10">
+<h4 class="font-headline-sm text-headline-sm font-bold leading-tight">Fisioterapia</h4>
+<p class="font-body-sm text-body-sm text-primary/80 mt-1 line-clamp-2">Reabilitação motora e alívio de dores posturais.</p>
+</div>
+<!-- Soft decorative glow -->
+<div class="absolute -bottom-6 -right-6 w-24 h-24 bg-surface-container-lowest/30 rounded-full blur-xl pointer-events-none"></div>
+</div>
+<!-- 2. Enfermagem (Sage Tint) -->
+<div class="bg-[#A9BF86] p-4 rounded-lg flex flex-col justify-between h-44 text-[#111116] shadow-sm relative overflow-hidden cursor-pointer">
+<div class="flex items-center justify-between">
+<div class="w-10 h-10 rounded-full bg-surface-container-lowest/80 backdrop-blur-sm flex items-center justify-center">
+<span class="material-symbols-outlined text-[20px] text-primary">volunteer_activism</span>
+</div>
+<span class="font-label-sm text-label-sm bg-secondary-fixed text-on-secondary-fixed px-2 py-0.5 rounded-full font-bold">Domicílio</span>
+</div>
+<div class="relative z-10">
+<h4 class="font-headline-sm text-headline-sm font-bold leading-tight">Enfermagem</h4>
+<p class="font-body-sm text-body-sm text-primary/80 mt-1 line-clamp-2">Pensos, pós-operatório e cuidados contínuos em casa.</p>
+</div>
+</div>
+<!-- 3. Clínica Geral (Butter Yellow Tint) -->
+<div class="bg-[#F6DC7A] p-4 rounded-lg flex flex-col justify-between h-38 text-[#111116] shadow-sm cursor-pointer">
+<div class="w-9 h-9 rounded-full bg-surface-container-lowest/80 flex items-center justify-center">
+<span class="material-symbols-outlined text-[20px] text-primary">diversity_1</span>
+</div>
+<div>
+<h4 class="font-label-lg text-label-lg font-bold leading-tight">Clínica Geral</h4>
+<p class="font-body-sm text-body-sm text-primary/80 mt-0.5">Check-up e triagem familiar rápida</p>
+</div>
+</div>
+<!-- 4. Psicologia (Lilac Tint) -->
+<div class="bg-[#CDB8F7] p-4 rounded-lg flex flex-col justify-between h-38 text-[#111116] shadow-sm cursor-pointer">
+<div class="w-9 h-9 rounded-full bg-surface-container-lowest/80 flex items-center justify-center">
+<span class="material-symbols-outlined text-[20px] text-primary">spa</span>
+</div>
+<div>
+<h4 class="font-label-lg text-label-lg font-bold leading-tight">Psicologia</h4>
+<p class="font-body-sm text-body-sm text-primary/80 mt-0.5">Saúde mental e serenidade no dia-a-dia</p>
+</div>
+</div>
+<!-- 5. Nutrição (Peach Tint) -->
+<div class="bg-[#FFBF69] p-4 rounded-lg flex flex-col justify-between h-36 text-[#111116] shadow-sm cursor-pointer">
+<div class="w-9 h-9 rounded-full bg-surface-container-lowest/80 flex items-center justify-center">
+<span class="material-symbols-outlined text-[20px] text-primary">nutrition</span>
+</div>
+<div>
+<h4 class="font-label-lg text-label-lg font-bold">Nutrição</h4>
+<p class="font-body-sm text-body-sm text-primary/80 mt-0.5">Planos com sabores e rotina de Luanda</p>
+</div>
+</div>
+<!-- 6. Especialistas (Blush Pink Tint) -->
+<div class="bg-[#F6B9DA] p-4 rounded-lg flex flex-col justify-between h-36 text-[#111116] shadow-sm cursor-pointer">
+<div class="w-9 h-9 rounded-full bg-surface-container-lowest/80 flex items-center justify-center">
+<span class="material-symbols-outlined text-[20px] text-primary">auto_stories</span>
+</div>
+<div>
+<h4 class="font-label-lg text-label-lg font-bold">Especialistas</h4>
+<p class="font-body-sm text-body-sm text-primary/80 mt-0.5">Pediatria, cardiologia e mais</p>
+</div>
+</div>
+</div>
+</section>
+<!-- Community Trust Banner (Dignified & Reassuring) -->
+<section class="px-margin mb-space-xl">
+<div class="bg-surface-container-high/90 rounded-lg p-4 flex items-start gap-3.5 shadow-sm">
+<div class="w-10 h-10 rounded-full bg-secondary-fixed text-on-secondary-fixed flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]" style="font-variation-settings: 'FILL' 1;">verified_user</span>
+</div>
+<div class="flex-1 min-w-0">
+<h4 class="font-label-lg text-label-lg text-primary font-bold">Garantia de Confiança Lobasy</h4>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5 leading-snug">
+          100% dos profissionais têm cédula profissional e identidade verificadas presencialmente pela nossa equipa em Luanda.
+        </p>
+</div>
+</div>
+</section>
+<!-- Featured Verified Practitioners Section -->
+<section class="px-margin mb-space-lg">
+<div class="flex items-center justify-between mb-space-md">
+<div>
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider block">Profissionais Acreditados</span>
+<h3 class="font-headline-sm text-headline-sm text-primary tracking-tight">Em destaque perto de ti</h3>
+</div>
+<div class="flex items-center gap-1 text-on-surface-variant font-label-sm text-label-sm">
+<span class="w-2 h-2 rounded-full bg-secondary-fixed animate-ping"></span>
+<span>Ao vivo</span>
+</div>
+</div>
+<!-- Cards Stack -->
+<div class="flex flex-col gap-4">
+<!-- Card 1: Dra. Jandira Costa -->
+<article class="bg-surface-container-lowest rounded-[28px] p-5 shadow-sm transition-all hover:shadow-md">
+<!-- Top Practitioner Header -->
+<div class="flex items-start gap-3.5">
+<div class="relative shrink-0">
+<div class="w-16 h-16 rounded-full p-1 bg-[#A9C8F5]">
+<img class="w-full h-full object-cover rounded-full" data-alt="Editorial warm natural portrait of an Angolan female physiotherapist smiling warmly, wearing casual stylish earthy linen apparel in a luminous sunlit modern Luanda apartment, friendly dignified demeanor" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCNHzLsRkRB2G1KAd5cv_MVBeRj8fjvXeNQrrOr-Lc2NfD0xPI62ulfSv3shvD-whaa-k6L-oAM-s7XpT3HdNut4wCaHuMY2Gu3zrTueq5UYDIZHhOcZ_Snir3xTqa5Uxv6jlmSbx3I9cxPFnPqxV4JnS48MsAX4q_2OLLu29zCATo7yCgsZKNXPAxxxIPdRDynuc4fKfwU-080yV4eELa5mv0NIHviYe7J8TaJeINi"/>
+</div>
+<span class="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-secondary-fixed flex items-center justify-center shadow-xs">
+<span class="material-symbols-outlined text-[10px] text-primary" style="font-variation-settings: 'FILL' 1;">check</span>
+</span>
+</div>
+<div class="flex-1 min-w-0">
+<div class="flex items-center gap-2 flex-wrap">
+<h4 class="font-headline-sm text-headline-sm text-primary font-bold truncate">Dra. Jandira Costa</h4>
+<span class="inline-flex items-center gap-1 bg-secondary-fixed text-on-secondary-fixed px-2 py-0.5 rounded-full font-label-sm text-label-sm font-bold">
+<span class="material-symbols-outlined text-[12px]" style="font-variation-settings: 'FILL' 1;">verified</span>
+                Verificada
+              </span>
+</div>
+<p class="font-label-md text-label-md text-on-surface-variant mt-0.5">Fisioterapia & Reabilitação Motora</p>
+<div class="flex items-center gap-3 mt-1.5 text-on-surface-variant font-body-sm text-body-sm">
+<div class="flex items-center gap-1 text-primary font-medium">
+<span class="material-symbols-outlined text-[14px] text-primary" style="font-variation-settings: 'FILL' 1;">star</span>
+<span>4.9</span>
+<span class="text-on-surface-variant font-normal">(84)</span>
+</div>
+<span>•</span>
+<div class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">location_on</span>
+<span>Alvalade, Luanda</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Availability Badge & Specialties Tag -->
+<div class="flex items-center justify-between mt-4 pt-3.5 bg-surface-container-low rounded-2xl p-3">
+<div class="flex items-center gap-2">
+<span class="w-2.5 h-2.5 rounded-full bg-secondary-fixed"></span>
+<span class="font-label-sm text-label-sm text-primary font-semibold">Disponível hoje para visita</span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Domicílio ou Online</span>
+</div>
+<!-- Price Callout & Action CTA -->
+<div class="flex items-center justify-between mt-4">
+<div>
+<span class="font-label-sm text-label-sm text-on-surface-variant block uppercase tracking-wider">Sessão individual</span>
+<span class="font-price-display text-price-display text-primary">18.000 Kz</span>
+</div>
+<button class="bg-primary text-on-primary font-label-lg text-label-lg px-6 h-12 rounded-full flex items-center justify-center gap-2 active:scale-95 transition-transform">
+<span>Agendar</span>
+<span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+</button>
+</div>
+</article>
+<!-- Card 2: Enf. Manuel Bento -->
+<article class="bg-surface-container-lowest rounded-[28px] p-5 shadow-sm transition-all hover:shadow-md">
+<!-- Top Practitioner Header -->
+<div class="flex items-start gap-3.5">
+<div class="relative shrink-0">
+<div class="w-16 h-16 rounded-full p-1 bg-[#A9BF86]">
+<img class="w-full h-full object-cover rounded-full" data-alt="Authentic warm candid portrait of an Angolan male nurse in calm warm domestic setting, genuine welcoming expression, wearing a sage green breathable modern polo, warm ambient daylight in Luanda" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBtJZgJDBXCG57MeCq36k_iYbNgS6OigJ8QAOj6TvkHSGQ9M9mHn5_S0awKH6kRrkyvWlFvsICL8ZGy6c4sQwIj7X5Uz4Oa1qXAurhpfDVfaIvCLmWpTuGUTQd0c-XQNCBmQvF-_scy_SWQDbXr_Ym7Oi5A53UZYd1VAXWBpCbI7e8fbBH6_ci2pQe5eljMK77hrcdzCW7VzEDcOlc9Ciky_tYl7eV9DjKs9x80Xr7P"/>
+</div>
+<span class="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-secondary-fixed flex items-center justify-center shadow-xs">
+<span class="material-symbols-outlined text-[10px] text-primary" style="font-variation-settings: 'FILL' 1;">check</span>
+</span>
+</div>
+<div class="flex-1 min-w-0">
+<div class="flex items-center gap-2 flex-wrap">
+<h4 class="font-headline-sm text-headline-sm text-primary font-bold truncate">Enf. Manuel Bento</h4>
+<span class="inline-flex items-center gap-1 bg-secondary-fixed text-on-secondary-fixed px-2 py-0.5 rounded-full font-label-sm text-label-sm font-bold">
+<span class="material-symbols-outlined text-[12px]" style="font-variation-settings: 'FILL' 1;">verified</span>
+                Verificado
+              </span>
+</div>
+<p class="font-label-md text-label-md text-on-surface-variant mt-0.5">Cuidados de Enfermagem Geral</p>
+<div class="flex items-center gap-3 mt-1.5 text-on-surface-variant font-body-sm text-body-sm">
+<div class="flex items-center gap-1 text-primary font-medium">
+<span class="material-symbols-outlined text-[14px] text-primary" style="font-variation-settings: 'FILL' 1;">star</span>
+<span>5.0</span>
+<span class="text-on-surface-variant font-normal">(62)</span>
+</div>
+<span>•</span>
+<div class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">location_on</span>
+<span>Talatona, Luanda</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Availability Badge & Specialties Tag -->
+<div class="flex items-center justify-between mt-4 pt-3.5 bg-surface-container-low rounded-2xl p-3">
+<div class="flex items-center gap-2">
+<span class="w-2.5 h-2.5 rounded-full bg-secondary-fixed"></span>
+<span class="font-label-sm text-label-sm text-primary font-semibold">Visita ao domicílio</span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Chega em ~45 min</span>
+</div>
+<!-- Price Callout & Action CTA -->
+<div class="flex items-center justify-between mt-4">
+<div>
+<span class="font-label-sm text-label-sm text-on-surface-variant block uppercase tracking-wider">Cuidado pontual</span>
+<span class="font-price-display text-price-display text-primary">12.500 Kz</span>
+</div>
+<button class="bg-primary text-on-primary font-label-lg text-label-lg px-6 h-12 rounded-full flex items-center justify-center gap-2 active:scale-95 transition-transform">
+<span>Agendar</span>
+<span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+</button>
+</div>
+</article>
+</div>
+</section>
+<!-- Lifestyle & Routine Wellness Note -->
+<section class="px-margin mb-space-lg">
+<div class="bg-[#F2EDE3] rounded-lg p-5 flex flex-col gap-3">
+<div class="flex items-center justify-between">
+<span class="font-label-md text-label-md font-bold text-primary flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[18px] text-primary">wb_twilight</span>
+          Momento Calmo do Dia
+        </span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Dica de Bem-Estar</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant leading-relaxed">
+        O trânsito da Mutamba foi puxado? Reserva 15 minutos ao chegar a casa para elevar as pernas e hidratar-te com água de coco fresca.
+      </p>
+</div>
+</section>
+</div>
+<script>
+  // Micro-interaction for quick mood pill selection
+  document.querySelectorAll('.mood-btn').forEach(btn => {
+    btn.addEventListener('click', function() {
+      document.querySelectorAll('.mood-btn').forEach(b => {
+        b.classList.remove('bg-primary', 'text-on-primary');
+        b.classList.add('bg-surface-container', 'text-on-surface');
+        const textSpan = b.querySelector('span:last-child');
+        if (textSpan) textSpan.classList.remove('text-on-primary');
+      });
+      this.classList.remove('bg-surface-container', 'text-on-surface');
+      this.classList.add('bg-primary', 'text-on-primary');
+      const activeText = this.querySelector('span:last-child');
+      if (activeText) activeText.classList.add('text-on-primary');
+    });
+  });
+</script></main><nav class="fixed bottom-0 w-full z-50 pb-safe pointer-events-none" data-active-classes="bg-surface-bright text-primary"><div class="flex justify-center px-margin pb-4"><div class="pointer-events-auto h-16 w-full max-w-[340px] bg-primary rounded-full px-2 flex items-center justify-between shadow-[0_12px_32px_-4px_rgba(17,17,22,0.28)]"><a class="flex items-center justify-center w-12 h-12 rounded-full text-surface-container-high/60 transition-colors hover:text-surface-container-high" data-path="inicio" href="#"><span class="material-symbols-outlined text-[24px]">auto_awesome</span></a><a class="flex items-center justify-center w-12 h-12 rounded-full text-surface-container-high/60 transition-colors hover:text-surface-container-high" data-path="procurar" href="#"><span class="material-symbols-outlined text-[24px]">search</span></a><a class="flex items-center justify-center w-12 h-12 rounded-full text-surface-container-high/60 transition-colors hover:text-surface-container-high" data-path="pedidos" href="#"><span class="material-symbols-outlined text-[24px]">event_note</span></a><a class="flex items-center justify-center w-12 h-12 rounded-full text-surface-container-high/60 transition-colors hover:text-surface-container-high" data-path="perfil" href="#"><span class="material-symbols-outlined text-[24px]">person</span></a></div></div></nav></body></html>

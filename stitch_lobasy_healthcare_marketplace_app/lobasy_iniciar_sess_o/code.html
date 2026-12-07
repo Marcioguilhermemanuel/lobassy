@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+
+<html lang="pt-AO"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport"/>
+<title>Lobasy - Iniciar Sessão</title>
+<!-- Fonts -->
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet"/>
+<!-- Tailwind CSS v3 -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<!-- Tailwind Config -->
+<script data-purpose="tailwind-config">
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            alabaster: '#FAF8F0',
+            obsidian: '#141416',
+            lavender: '#B892F6',
+            acidLime: '#C6F432',
+            warmApricot: '#F9C478',
+            borderSubtle: '#E6E4DD',
+            charcoalMuted: '#2E2E33',
+          },
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'sans-serif'],
+          },
+          borderRadius: {
+            '3xl': '24px',
+            '4xl': '32px',
+          }
+        }
+      }
+    };
+  </script>
+<!-- Base Custom Styling -->
+<style data-purpose="custom-resets">
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      background-color: #FAF8F0;
+    }
+    input:focus {
+      outline: none;
+      box-shadow: none;
+    }
+  </style>
+</head>
+<body class="bg-alabaster text-obsidian antialiased flex justify-center min-h-screen">
+<!-- Mobile Viewport Container (390px simulated width) -->
+<div class="w-full max-w-[390px] min-h-screen bg-alabaster flex flex-col justify-between shadow-2xl relative overflow-hidden select-none">
+<div class="flex-1 flex flex-col">
+<!-- BEGIN: TopBrandHeaderZone -->
+<header class="bg-lavender pt-12 pb-7 px-6 rounded-b-[36px] shadow-sm relative z-10" data-purpose="brand-header">
+<!-- Top Utility Row -->
+<div class="flex items-center justify-between mb-8" data-purpose="header-meta-row">
+<!-- Minimal Brand Wordmark -->
+<div class="flex items-center gap-1.5" data-purpose="brand-logo">
+<span class="text-2xl font-black tracking-tight text-obsidian lowercase">lobasy</span>
+<span class="w-2.5 h-2.5 rounded-full bg-acidLime ring-2 ring-obsidian inline-block"></span>
+</div>
+<!-- Verified Badge Pill -->
+<div class="inline-flex items-center gap-2 bg-white/70 backdrop-blur-md px-3 py-1.5 rounded-full border border-white/40 shadow-xs" data-purpose="trust-badge">
+<span class="w-2 h-2 rounded-full bg-acidLime animate-pulse"></span>
+<span class="text-xs font-semibold text-obsidian tracking-tight">Saúde Verificada</span>
+</div>
+</div>
+<!-- Editorial Headline & Subtitle -->
+<div class="space-y-1.5 mb-7" data-purpose="header-copy">
+<h1 class="text-[32px] font-extrabold text-obsidian tracking-tight leading-tight">
+            Bem-vindo de volta
+          </h1>
+<p class="text-[14px] font-medium text-charcoalMuted leading-relaxed">
+            Aceda à sua conta para gerir consultas e cuidados.
+          </p>
+</div>
+<!-- Role Switcher Segmented Control -->
+<div class="bg-black/10 p-1.5 rounded-full flex items-center justify-between" data-purpose="role-switcher">
+<!-- Option 1: Sou Utente (Active) -->
+<button class="flex-1 py-2.5 px-4 rounded-full bg-obsidian text-white text-xs font-semibold tracking-wide shadow-sm transition-all duration-200 text-center" data-purpose="role-option-utente" id="role-utente" type="button">
+            Sou Utente
+          </button>
+<!-- Option 2: Sou Profissional (Inactive) -->
+<button class="flex-1 py-2.5 px-4 rounded-full text-obsidian text-xs font-semibold tracking-wide hover:bg-black/5 transition-all duration-200 text-center" data-purpose="role-option-pro" id="role-profissional" type="button">
+            Sou Profissional
+          </button>
+</div>
+</header>
+<!-- END: TopBrandHeaderZone -->
+<!-- BEGIN: MainLoginForm -->
+<main class="px-6 pt-6 flex-1 flex flex-col justify-between" data-purpose="auth-form-container">
+<form class="space-y-4" data-purpose="login-form" onsubmit="event.preventDefault();">
+<!-- Input 1: Telemóvel ou e-mail -->
+<div data-purpose="field-contact">
+<label class="block text-xs font-semibold text-neutral-700 tracking-wide uppercase mb-2 pl-0.5">
+              Telemóvel ou e-mail
+            </label>
+<div class="relative h-14 bg-white rounded-[18px] border border-borderSubtle px-4 flex items-center shadow-xs focus-within:border-obsidian focus-within:ring-1 focus-within:ring-obsidian transition-all">
+<!-- Dial Code & Flag Prefix -->
+<div class="flex items-center gap-1.5 shrink-0 pr-3 border-r border-neutral-200 text-neutral-800 text-sm font-semibold">
+<span class="text-base leading-none">🇦🇴</span>
+<span>+244</span>
+</div>
+<!-- Input Element -->
+<input class="w-full bg-transparent border-none text-neutral-900 font-medium text-[15px] pl-3 pr-0 focus:ring-0 placeholder:text-neutral-400" id="phone-email-input" name="identifier" placeholder="923 456 789" type="tel" value="923 456 789"/>
+</div>
+</div>
+<!-- Input 2: Palavra-passe -->
+<div data-purpose="field-password">
+<label class="block text-xs font-semibold text-neutral-700 tracking-wide uppercase mb-2 pl-0.5">
+              Palavra-passe
+            </label>
+<div class="relative h-14 bg-white rounded-[18px] border border-borderSubtle px-4 flex items-center justify-between shadow-xs focus-within:border-obsidian focus-within:ring-1 focus-within:ring-obsidian transition-all">
+<!-- Masked Password Input -->
+<input class="w-full bg-transparent border-none text-neutral-900 font-medium text-[15px] p-0 focus:ring-0 tracking-wider placeholder:tracking-normal placeholder:text-neutral-400" id="password-input" name="password" placeholder="••••••••••••" type="password" value="secretpassword"/>
+<!-- Toggle Visibility Button -->
+<button aria-label="Alternar visibilidade da senha" class="p-1 text-neutral-500 hover:text-obsidian transition-colors ml-2" data-purpose="password-visibility-toggle" id="toggle-password" type="button">
+<!-- Minimal Eye Outline Icon -->
+<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+<path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" stroke-linecap="round" stroke-linejoin="round"></path>
+<path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+</button>
+</div>
+<!-- Forgot Password Micro Link -->
+<div class="flex justify-end mt-2.5">
+<a class="text-sm font-semibold text-obsidian hover:underline tracking-tight" href="#">
+                Esqueceu a palavra-passe?
+              </a>
+</div>
+</div>
+<!-- Primary Action Button -->
+<div class="pt-2">
+<button class="w-full h-14 bg-obsidian text-white rounded-full font-bold text-base shadow-md flex items-center justify-center gap-2 active:scale-[0.98] transition-all hover:bg-neutral-800" data-purpose="submit-login-button" type="submit">
+<span>Entrar na Lobasy</span>
+<svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2.5" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+<path d="M14 5l7 7m0 0l-7 7m7-7H3" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+</button>
+</div>
+</form>
+<!-- END: MainLoginForm -->
+<!-- BEGIN: TrustAndRegistrationSection -->
+<section class="mt-6 mb-6" data-purpose="trust-and-signup">
+<!-- Trust Banner Bento Card -->
+<div class="bg-warmApricot rounded-[22px] p-4 flex items-center gap-3.5 shadow-xs" data-purpose="trust-callout">
+<div class="w-10 h-10 rounded-full bg-white/50 backdrop-blur-sm flex items-center justify-center shrink-0 border border-white/40">
+<!-- Shield Check Line Icon -->
+<svg class="w-5 h-5 text-obsidian" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+<path d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+</div>
+<p class="text-[13px] font-medium text-neutral-900 leading-snug">
+              Profissionais verificados manualmente pela equipa Lobasy.
+            </p>
+</div>
+<!-- Bottom Prompt -->
+<div class="mt-5 text-center" data-purpose="registration-prompt">
+<p class="text-neutral-600 text-sm">
+              Ainda não tem conta? 
+              <a class="font-bold text-obsidian underline underline-offset-2 hover:opacity-80 transition-opacity" href="#">
+                Criar conta agora
+              </a>
+</p>
+</div>
+</section>
+<!-- END: TrustAndRegistrationSection -->
+</main>
+</div>
+</div>
+<!-- Interactive State Handlers (Role Toggle & Password Toggle) -->
+<script data-purpose="auth-interactions">
+    document.addEventListener('DOMContentLoaded', () => {
+      // Role Switcher Interaction
+      const btnUtente = document.getElementById('role-utente');
+      const btnProfissional = document.getElementById('role-profissional');
+
+      function setActiveRole(activeBtn, inactiveBtn) {
+        activeBtn.className = 'flex-1 py-2.5 px-4 rounded-full bg-obsidian text-white text-xs font-semibold tracking-wide shadow-sm transition-all duration-200 text-center';
+        inactiveBtn.className = 'flex-1 py-2.5 px-4 rounded-full text-obsidian text-xs font-semibold tracking-wide hover:bg-black/5 transition-all duration-200 text-center';
+      }
+
+      btnUtente.addEventListener('click', () => setActiveRole(btnUtente, btnProfissional));
+      btnProfissional.addEventListener('click', () => setActiveRole(btnProfissional, btnUtente));
+
+      // Password Peek Toggle
+      const passInput = document.getElementById('password-input');
+      const toggleBtn = document.getElementById('toggle-password');
+
+      toggleBtn.addEventListener('click', () => {
+        const isPassword = passInput.getAttribute('type') === 'password';
+        passInput.setAttribute('type', isPassword ? 'text' : 'password');
+        toggleBtn.classList.toggle('text-obsidian', isPassword);
+        toggleBtn.classList.toggle('text-neutral-500', !isPassword);
+      });
+    });
+  </script>
+</body></html>
