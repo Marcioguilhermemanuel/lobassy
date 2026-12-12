@@ -103,9 +103,11 @@ RUN addgroup --system --gid 1001 lobasy \
 
 WORKDIR /app/apps/api
 
-# Copy BOTH root virtual store and @lobasy/api node_modules so relative pnpm symlinks resolve
-COPY --from=prod-deps /app/node_modules /app/node_modules
-COPY --from=prod-deps /app/apps/api/node_modules ./node_modules
+# Copy the dependency tree from deps, where Prisma Client was generated successfully.
+# This is intentionally broader than a --prod-only copy: it preserves the exact
+# generated .prisma artifacts and pnpm virtual-store layout required at runtime.
+COPY --from=deps /app/node_modules /app/node_modules
+COPY --from=deps /app/apps/api/node_modules ./node_modules
 COPY --from=builder /app/apps/api/prisma ./prisma
 COPY --from=builder /app/apps/api/dist ./dist
 COPY apps/api/package.json ./package.json
